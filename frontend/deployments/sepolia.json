@@ -1,0 +1,26 @@
+{
+  "network": "sepolia",
+  "chainId": 11155111,
+  "contracts": {
+    "oxoBTC": "0xA6fB891D117ce6C03880168bADE140067ED44D78",
+    "oxo": "0xca0cd5448fabdfdc33f0795c871901c5e2bb60a8",
+    "bridge": "0xc54cDfF5a750b39d31bfB31dC5bbc7d4B6659091",
+    "staking": "0xcdF58deF6beb212aF344220cFe2e2941809911E7",
+    "lending": "0x80692E84b4b264ad5607b8F0C716d11Ee1Dc55Aa",
+    "treasury": "0xFbA017A4C2d72C1DBDDd16B06fd312cfef6f8Af8",
+    "flashExit": "0x7aD326031a056e87d78178F8e08Fb998Cb8131F1",
+    "rollup": "0xb76f2de1fC31A374986B7622a4d89f6CBB3b89c9",
+    "zkVerifier": "0x9111fecE6167b1c12f84627D90A7E40aF07319FF",
+    "factory": "0xe969090d30f76e8b7969db2113d7572b5944e842",
+    "router": "0xb898537873ab341557963db261563092c784e725",
+    "weth": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
+    "btcUsdOracle": "0x1b44F3514812d835EB1BDB0acB33d3fA3351Ee43",
+    "ethUsdOracle": "0x694AA1769357215DE4FAC081bf1f309aDC325306"
+  },
+  "config": {
+    "bridgeFeeBps": 10,
+    "lendingTreasuryShareBps": 10000,
+    "expectedSignerThreshold": 3,
+    "expectedSignerCount": 5
+  }
+}

@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="tr">
 <head>
     <meta charset="UTF-8" />
@@ -209,6 +209,25 @@
         .batch-bar-wrap { margin: 4px 0 12px; }
         .batch-bar { height: 6px; background: var(--oxo-edge); border-radius: 999px; overflow: hidden; }
         .batch-bar-fill { height: 100%; background: linear-gradient(90deg, var(--oxo-accent), #83eaf8); border-radius: 999px; transition: width .4s ease; }
+            .early-access-banner { margin: 0 auto; max-width: 520px; padding: 12px 20px; color: var(--oxo-accent-2); font-size: .88rem; line-height: 1.45; }
+        .early-access-banner a { color: var(--oxo-accent); font-weight: 700; text-decoration: none; }
+        .early-access-banner a:hover { text-decoration: underline; }
+        @media (max-width: 520px) {
+            body { overflow-x: hidden; }
+            header, main, .wrap { max-width: 390px; }
+            .nav { max-width: 390px; padding: 10px 12px; gap: 8px; align-items: center; }
+            .brand { min-width: 0; gap: 8px; flex: 1 1 auto; }
+            .brand a { font-size: 0 !important; gap: 4px !important; }
+            .brand a svg { width: 16px; height: 16px; }
+            .brand > span { display: none; }
+            .brand img { height: 22px; }
+            .brand .ttl { display: none; }
+            .row { position: fixed; right: max(12px, calc(100vw - 378px)); top: 10px; flex: 0 0 auto; min-width: 0; gap: 6px !important; }
+            .badge { display: none; }
+            #connectBtn { max-width: 88px; padding: 9px 10px; font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .early-access-banner { display: block; width: auto; max-width: 358px; margin: 0 16px; padding: 12px 0; overflow-wrap: anywhere; word-break: normal; white-space: normal; }
+            .wrap { max-width: 100%; padding: 0 16px 56px; }
+        }
     </style>
 </head>
 <body>
@@ -216,7 +235,7 @@
     <header>
         <nav class="nav">
             <div class="brand">
-                <a href="landing.html" style="display:flex;align-items:center;gap:8px;text-decoration:none;color:inherit;opacity:.55;font-size:.8rem;font-weight:500;letter-spacing:.04em;transition:opacity .2s" onmouseover="this.style.opacity='.9'" onmouseout="this.style.opacity='.55'">
+                <a href="index.html" style="display:flex;align-items:center;gap:8px;text-decoration:none;color:inherit;opacity:.55;font-size:.8rem;font-weight:500;letter-spacing:.04em;transition:opacity .2s" onmouseover="this.style.opacity='.9'" onmouseout="this.style.opacity='.55'">
                     <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6H2M6 2L2 6l4 4"/></svg>
                     Home
                 </a>
@@ -233,6 +252,9 @@
             </div>
         </nav>
     </header>
+    <div class="early-access-banner">
+        OXO app access is currently limited to early access participants. <a href="index.html#wl-email">Join the waitlist</a> to be notified when public testnet opens.
+    </div>
 
     <main>
         <div class="wrap">
@@ -747,23 +769,105 @@
 
         const CONFIG = {
     TOKEN_ADDRESS: "0xA6fB891D117ce6C03880168bADE140067ED44D78",
-    BRIDGE_ADDRESS: "0xF89105BD4e016Dcc88bca896d43a4aD3C64c6083",
+    BRIDGE_ADDRESS: "0xc54cDfF5a750b39d31bfB31dC5bbc7d4B6659091",
     OXO_SWAP_FACTORY_ADDRESS: "0xe969090d30f76e8b7969db2113d7572b5944e842",
     OXO_SWAP_ROUTER_ADDRESS: "0xb898537873ab341557963db261563092c784e725",
     OXO_TOKEN_ADDRESS: "0xca0cd5448fabdfdc33f0795c871901c5e2bb60a8",
     WETH_ADDRESS: "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
     ROLLUP_ADDRESS: "0xb76f2de1fC31A374986B7622a4d89f6CBB3b89c9",
-    ROLLUP_URL: "http://localhost:3002",
-    BACKEND_URL: "http://localhost:3001",
+    ROLLUP_URL: window.OXO_ROLLUP_URL || "",
+    BACKEND_URL: window.OXO_BACKEND_URL || "",
     TOKEN_DECIMALS: 8,
     SLIPPAGE_BPS: 50n,
     CHAIN_ID: "0xaa36a7",
-    STAKING_ADDRESS: "0x54e8f0348EB1E531f72d94E89FF877bA6B9b460A",
+    STAKING_ADDRESS: "0xcdF58deF6beb212aF344220cFe2e2941809911E7",
     LENDING_ADDRESS: "0x80692E84b4b264ad5607b8F0C716d11Ee1Dc55Aa",
-    TREASURY_ADDRESS: "0xdCC5Eef80df9cF48F4504D476BB4701B17e7E361",
+    TREASURY_ADDRESS: "0xFbA017A4C2d72C1DBDDd16B06fd312cfef6f8Af8",
     FLASH_EXIT_ADDRESS: "0x7aD326031a056e87d78178F8e08Fb998Cb8131F1",
     ETHERSCAN_URL: "https://sepolia.etherscan.io",
+    REQUIRE_MANIFEST: window.OXO_ENV === "production" || window.OXO_REQUIRE_MANIFEST === true || /(^|\.)oxoprotocol\.com$/i.test(window.location.hostname),
 };
+
+        async function loadDeploymentManifest() {
+            const candidates = [
+                "./deployments/sepolia.json",
+                "../deployments/sepolia.json",
+                "/deployments/sepolia.json"
+            ];
+
+            for (const url of candidates) {
+                try {
+                    const res = await fetch(url, { cache: "no-store" });
+                    if (!res.ok) continue;
+                    const manifest = await res.json();
+                    const c = manifest.contracts || {};
+                    const required = ["oxoBTC", "bridge", "factory", "router", "oxo", "weth", "rollup", "staking", "lending", "treasury", "flashExit"];
+                    if (Number(manifest.chainId) !== 11155111) {
+                        throw new Error("Deployment manifest chainId mismatch.");
+                    }
+                    for (const key of required) {
+                        if (!/^0x[a-fA-F0-9]{40}$/.test(c[key] || "")) {
+                            throw new Error(`Deployment manifest missing or invalid contract: ${key}`);
+                        }
+                    }
+                    if (c.oxoBTC) CONFIG.TOKEN_ADDRESS = c.oxoBTC;
+                    if (c.bridge) CONFIG.BRIDGE_ADDRESS = c.bridge;
+                    if (c.factory) CONFIG.OXO_SWAP_FACTORY_ADDRESS = c.factory;
+                    if (c.router) CONFIG.OXO_SWAP_ROUTER_ADDRESS = c.router;
+                    if (c.oxo) CONFIG.OXO_TOKEN_ADDRESS = c.oxo;
+                    if (c.weth) CONFIG.WETH_ADDRESS = c.weth;
+                    if (c.rollup) CONFIG.ROLLUP_ADDRESS = c.rollup;
+                    if (c.staking) CONFIG.STAKING_ADDRESS = c.staking;
+                    if (c.lending) CONFIG.LENDING_ADDRESS = c.lending;
+                    if (c.treasury) CONFIG.TREASURY_ADDRESS = c.treasury;
+                    if (c.flashExit) CONFIG.FLASH_EXIT_ADDRESS = c.flashExit;
+                    if (manifest.chainId) CONFIG.CHAIN_ID = "0x" + Number(manifest.chainId).toString(16);
+                    return;
+                } catch (e) {
+                    console.warn("Deployment manifest load failed:", url, e.message);
+                }
+            }
+            if (CONFIG.REQUIRE_MANIFEST) {
+                throw new Error("Deployment manifest is required in production.");
+            }
+        }
+
+        function rollupChainIdDecimal() {
+            return Number(BigInt(CONFIG.CHAIN_ID));
+        }
+
+        function orderedRollupPayload(payload) {
+            return {
+                chainId: Number(payload.chainId),
+                rollupContract: ethers.getAddress(payload.rollupContract),
+                user: ethers.getAddress(payload.user),
+                action: String(payload.action).toLowerCase(),
+                amount: String(payload.amount),
+                recipient: ethers.getAddress(payload.recipient),
+                nonce: String(payload.nonce),
+                deadline: Number(payload.deadline),
+            };
+        }
+
+        function buildRollupAuthMessage(payload) {
+            return `OXO Rollup Sequencer Request\n${JSON.stringify(orderedRollupPayload(payload))}`;
+        }
+
+        async function signedRollupRequest(action, amount, recipient) {
+            if (!App.state.signer || !App.state.account) throw new Error("Wallet not connected");
+            const payload = orderedRollupPayload({
+                chainId: rollupChainIdDecimal(),
+                rollupContract: CONFIG.ROLLUP_ADDRESS,
+                user: App.state.account,
+                action,
+                amount: amount.toString(),
+                recipient: recipient || App.state.account,
+                nonce: `${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
+                deadline: Math.floor(Date.now() / 1000) + 300,
+            });
+            const signature = await App.state.signer.signMessage(buildRollupAuthMessage(payload));
+            return { payload, signature };
+        }
 
         const TOKEN_ABI = [
             "function approve(address spender, uint256 amount) external returns (bool)",
@@ -972,6 +1076,39 @@
 
         const shortenAddress = (addr) => addr ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : "";
 
+        const isSafeTxUrl = (href) => {
+            try {
+                const url = new URL(href, window.location.href);
+                const explorer = new URL(CONFIG.ETHERSCAN_URL);
+                return url.origin === explorer.origin && /^\/tx\/0x[a-fA-F0-9]{64}$/.test(url.pathname);
+            } catch {
+                return false;
+            }
+        };
+
+        const appendStatusMessage = (target, msg) => {
+            const raw = String(msg || '');
+            const linkRe = /<a\s+class="tx-link"\s+href="([^"]+)"\s+target="_blank">([^<]+)<\/a>/gi;
+            let last = 0;
+            let match;
+            while ((match = linkRe.exec(raw)) !== null) {
+                if (match.index > last) target.appendChild(document.createTextNode(raw.slice(last, match.index)));
+                if (isSafeTxUrl(match[1])) {
+                    const a = document.createElement('a');
+                    a.className = 'tx-link';
+                    a.href = match[1];
+                    a.target = '_blank';
+                    a.rel = 'noopener';
+                    a.textContent = match[2];
+                    target.appendChild(a);
+                } else {
+                    target.appendChild(document.createTextNode(match[0]));
+                }
+                last = match.index + match[0].length;
+            }
+            if (last < raw.length) target.appendChild(document.createTextNode(raw.slice(last)));
+        };
+
         const showStatus = (el, type, msg) => {
             el.style.display = 'flex';
             el.className = `status ${type}`;
@@ -979,7 +1116,13 @@
             if (type === 'ok') icon = ICONS.SUCCESS;
             if (type === 'err') icon = ICONS.ERROR;
             if (type === 'warn') icon = ICONS.ERROR;
-            el.innerHTML = `${icon} <div>${msg}</div>`;
+            el.replaceChildren();
+            const template = document.createElement('template');
+            template.innerHTML = icon;
+            el.appendChild(template.content.firstElementChild);
+            const text = document.createElement('div');
+            appendStatusMessage(text, msg);
+            el.appendChild(text);
         };
 
         const copyToClipboard = async (text, btn) => {
@@ -1047,23 +1190,49 @@
             }
             App.ui.historyCard.style.display = 'block';
             App.ui.emptyHistory.style.display = 'none';
-            App.ui.txHistoryList.innerHTML = history.map(tx => `
-                <div class="tx-item">
-                    <div>
-                        <div class="tx-status ${tx.status}">
-                            <span style="text-transform: capitalize;">${tx.type}</span>
-                            (${tx.status})
-                        </div>
-                        <div class="muted" style="font-size: 0.8rem;">${new Date(tx.timestamp).toLocaleString()}</div>
-                    </div>
-                    <div style="text-align: right;">
-                        <div class="mono">${tx.amount} ${tx.tokenSymbol}</div>
-                        <div class="tx-links">
-                            <a href="${CONFIG.ETHERSCAN_URL}/tx/${tx.hash}" target="_blank" rel="noopener">ETH</a>
-                        </div>
-                    </div>
-                </div>
-            `).join('');
+            App.ui.txHistoryList.replaceChildren();
+            history.forEach(tx => {
+                const item = document.createElement('div');
+                item.className = 'tx-item';
+
+                const left = document.createElement('div');
+                const status = document.createElement('div');
+                const statusName = ['pending', 'success', 'failed'].includes(tx.status) ? tx.status : 'pending';
+                status.className = `tx-status ${statusName}`;
+                const type = document.createElement('span');
+                type.style.textTransform = 'capitalize';
+                type.textContent = tx.type || 'Transaction';
+                status.appendChild(type);
+                status.appendChild(document.createTextNode(` (${statusName})`));
+                const time = document.createElement('div');
+                time.className = 'muted';
+                time.style.fontSize = '0.8rem';
+                time.textContent = new Date(tx.timestamp || Date.now()).toLocaleString();
+                left.appendChild(status);
+                left.appendChild(time);
+
+                const right = document.createElement('div');
+                right.style.textAlign = 'right';
+                const amount = document.createElement('div');
+                amount.className = 'mono';
+                amount.textContent = `${tx.amount || ''} ${tx.tokenSymbol || ''}`.trim();
+                const links = document.createElement('div');
+                links.className = 'tx-links';
+                if (/^0x[a-fA-F0-9]{64}$/.test(tx.hash || '')) {
+                    const link = document.createElement('a');
+                    link.href = `${CONFIG.ETHERSCAN_URL}/tx/${tx.hash}`;
+                    link.target = '_blank';
+                    link.rel = 'noopener';
+                    link.textContent = 'ETH';
+                    links.appendChild(link);
+                }
+                right.appendChild(amount);
+                right.appendChild(links);
+
+                item.appendChild(left);
+                item.appendChild(right);
+                App.ui.txHistoryList.appendChild(item);
+            });
         };
 
         function renderSwapBalances() {
@@ -1175,7 +1344,7 @@
                     if (switchErr.code === 4902) {
                         await ethProvider.send('wallet_addEthereumChain', [{
                             chainId: CONFIG.CHAIN_ID,
-                            chainName: 'Sepolia Testnet',
+                            chainName: 'Sepolia',
                             nativeCurrency: { name: 'Sepolia ETH', symbol: 'ETH', decimals: 18 },
                             rpcUrls: ['https://rpc.sepolia.org'],
                             blockExplorerUrls: ['https://sepolia.etherscan.io'],
@@ -1185,7 +1354,7 @@
                     throw switchErr;
                 }
             } catch {
-                showStatus(App.ui.connStatus, 'err', 'Please switch to Sepolia Testnet in your wallet.');
+                showStatus(App.ui.connStatus, 'err', 'Please switch to the early-access Sepolia network in your wallet.');
                 return false;
             }
         };
@@ -1261,10 +1430,13 @@
                 if (App.ui.walletList.children.length === 0 && window.ethereum) {
                     const walletOption = document.createElement('div');
                     walletOption.className = 'wallet-option';
-                    walletOption.innerHTML = `
-                        <img src="https://upload.wikimedia.org/wikipedia/commons/3/36/MetaMask_Fox.svg" alt="MetaMask" />
-                        <span>${window.ethereum.isMetaMask ? 'MetaMask' : 'Injected Wallet'}</span>
-                    `;
+                    const img = document.createElement('img');
+                    img.src = 'https://upload.wikimedia.org/wikipedia/commons/3/36/MetaMask_Fox.svg';
+                    img.alt = 'MetaMask';
+                    const label = document.createElement('span');
+                    label.textContent = window.ethereum.isMetaMask ? 'MetaMask' : 'Injected Wallet';
+                    walletOption.appendChild(img);
+                    walletOption.appendChild(label);
                     walletOption.onclick = async () => {
                         App.ui.walletSelector.classList.remove('visible');
                         try {
@@ -1296,10 +1468,13 @@
 
                 const walletOption = document.createElement('div');
                 walletOption.className = 'wallet-option';
-                walletOption.innerHTML = `
-                    <img src="${providerDetail.info.icon}" alt="${providerDetail.info.name}" />
-                    <span>${providerDetail.info.name}</span>
-                `;
+                const img = document.createElement('img');
+                img.src = providerDetail.info.icon;
+                img.alt = providerDetail.info.name || 'Wallet';
+                const label = document.createElement('span');
+                label.textContent = providerDetail.info.name || 'Wallet';
+                walletOption.appendChild(img);
+                walletOption.appendChild(label);
                 walletOption.onclick = () => connectWallet(providerDetail);
                 App.ui.walletList.appendChild(walletOption);
             }
@@ -2046,10 +2221,11 @@
                 showStatus(App.ui.rollupDepositStatus, 'info', `Tx sent! <a class="tx-link" href="${CONFIG.ETHERSCAN_URL}/tx/${depositTx.hash}" target="_blank">View</a>`);
                 await depositTx.wait();
                 try {
+                    const signed = await signedRollupRequest('deposit', amount, App.state.account);
                     await fetch(`${CONFIG.ROLLUP_URL}/deposit`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ address: App.state.account, amount: amount.toString() })
+                        body: JSON.stringify(signed)
                     });
                 } catch { /* sequencer may be offline */ }
                 addTxToHistory({ hash: depositTx.hash, status: 'success', amount: amountStr, tokenSymbol: 'oxoBTC', type: 'L2 Deposit', timestamp: Date.now() });
@@ -2110,7 +2286,7 @@
                 const res = await fetch(`${CONFIG.ROLLUP_URL}/transfer`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ from: App.state.account, to, amount: amount.toString() })
+                    body: JSON.stringify(await signedRollupRequest('transfer', amount, to))
                 });
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || 'Sequencer error');
@@ -2181,7 +2357,7 @@
                 const res = await fetch(`${CONFIG.ROLLUP_URL}/withdraw`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ address: App.state.account, amount: amount.toString() })
+                    body: JSON.stringify(await signedRollupRequest('withdraw', amount, App.state.account))
                 });
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || 'Sequencer error');
@@ -2988,23 +3164,66 @@
 
                         const div = document.createElement('div');
                         div.className = 'order-item';
-                        div.innerHTML =
-                            '<div class="order-header">' +
-                            '  <span class="order-id">Order #' + id + '</span>' +
-                            '  <span class="order-badge ' + badge + '">' + statusTxt + '</span>' +
-                            '</div>' +
-                            '<div style="font-size:.85rem;color:var(--oxo-dim);margin-bottom:6px">' +
-                            '  ' + ethers.formatEther(o.totalEth) + ' ETH to <span class="mono">' + btcShort + '</span>' +
-                            '</div>' +
-                            '<div class="order-progress"><div class="order-progress-fill" style="width:' + pct + '%"></div></div>' +
-                            '<div style="display:flex;justify-content:space-between;font-size:.78rem;color:var(--oxo-dim);margin-bottom:8px">' +
-                            '  <span>' + doneChunks + '/' + totalChunks + ' chunks done</span>' +
-                            '  <span>' + ethers.formatUnits(o.acquiredOxoBtc, CONFIG.TOKEN_DECIMALS) + ' oxoBTC</span>' +
-                            '</div>' +
-                            '<div class="order-actions">' +
-                            '  <button id="feExec_' + id + '" ' + ((!o.completed && !o.cancelled) ? '' : 'disabled') + '>Execute Chunk</button>' +
-                            '  <button id="feCancel_' + id + '" ' + ((!o.completed && !o.cancelled) ? '' : 'disabled') + '>Cancel</button>' +
-                            '</div>';
+
+                        const header = document.createElement('div');
+                        header.className = 'order-header';
+                        const orderId = document.createElement('span');
+                        orderId.className = 'order-id';
+                        orderId.textContent = `Order #${id}`;
+                        const statusBadge = document.createElement('span');
+                        statusBadge.className = `order-badge ${badge}`;
+                        statusBadge.textContent = statusTxt;
+                        header.appendChild(orderId);
+                        header.appendChild(statusBadge);
+
+                        const summary = document.createElement('div');
+                        summary.style.fontSize = '.85rem';
+                        summary.style.color = 'var(--oxo-dim)';
+                        summary.style.marginBottom = '6px';
+                        summary.appendChild(document.createTextNode(`${ethers.formatEther(o.totalEth)} ETH to `));
+                        const btc = document.createElement('span');
+                        btc.className = 'mono';
+                        btc.textContent = btcShort;
+                        summary.appendChild(btc);
+
+                        const progress = document.createElement('div');
+                        progress.className = 'order-progress';
+                        const progressFill = document.createElement('div');
+                        progressFill.className = 'order-progress-fill';
+                        progressFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+                        progress.appendChild(progressFill);
+
+                        const meta = document.createElement('div');
+                        meta.style.display = 'flex';
+                        meta.style.justifyContent = 'space-between';
+                        meta.style.fontSize = '.78rem';
+                        meta.style.color = 'var(--oxo-dim)';
+                        meta.style.marginBottom = '8px';
+                        const chunkInfo = document.createElement('span');
+                        chunkInfo.textContent = `${doneChunks}/${totalChunks} chunks done`;
+                        const acquired = document.createElement('span');
+                        acquired.textContent = `${ethers.formatUnits(o.acquiredOxoBtc, CONFIG.TOKEN_DECIMALS)} oxoBTC`;
+                        meta.appendChild(chunkInfo);
+                        meta.appendChild(acquired);
+
+                        const actions = document.createElement('div');
+                        actions.className = 'order-actions';
+                        const execBtn = document.createElement('button');
+                        execBtn.id = `feExec_${id}`;
+                        execBtn.textContent = 'Execute Chunk';
+                        execBtn.disabled = Boolean(o.completed || o.cancelled);
+                        const cancelBtn = document.createElement('button');
+                        cancelBtn.id = `feCancel_${id}`;
+                        cancelBtn.textContent = 'Cancel';
+                        cancelBtn.disabled = Boolean(o.completed || o.cancelled);
+                        actions.appendChild(execBtn);
+                        actions.appendChild(cancelBtn);
+
+                        div.appendChild(header);
+                        div.appendChild(summary);
+                        div.appendChild(progress);
+                        div.appendChild(meta);
+                        div.appendChild(actions);
                         listEl.appendChild(div);
 
                         if (!o.completed && !o.cancelled) {
@@ -3140,7 +3359,13 @@
             drawBg();
         } catch(e) { console.warn('BG canvas error:', e.message); }
         // ─────────────────────────────────────────────────────────────
-        init();
-    </script>
+        try {
+            await loadDeploymentManifest();
+            init();
+        } catch (e) {
+            console.error(e);
+            document.body.textContent = e.message || 'Application configuration failed.';
+        }
+</script>
 </body>
 </html>

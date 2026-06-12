@@ -456,13 +456,18 @@ footer a:hover { color: #48DAC8; }
 
 /* ── RESPONSIVE ── */
 @media (max-width: 860px) {
+  body { overflow-x: hidden; }
+  nav, .wrapper, footer { max-width: 390px; }
   .wrapper { flex-direction: column; padding: 90px 24px 60px; gap: 40px; }
   .sidebar { width: 100%; position: static; }
   nav { padding: 0 20px; }
   .nav-links { display: none; }
   .cover-meta { flex-direction: column; gap: 0; }
   .cover-meta-item { border-right: 1px solid rgba(255,255,255,0.06) !important; border-bottom: none; }
-  .section-cta { flex-direction: column; text-align: center; }
+  .section-cta { flex-direction: column; text-align: center; padding: 36px 24px; }
+  .nav-logo-name { display: none; }
+  .nav-cta { position: fixed; right: max(16px, calc(100vw - 374px)); top: 17px; max-width: 112px; padding: 10px 14px; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cta-btn { max-width: 100%; justify-content: center; white-space: normal; text-align: center; }
 }
 </style>
 </head>
@@ -509,8 +514,8 @@ footer a:hover { color: #48DAC8; }
 
     <!-- COVER -->
     <div class="cover" id="cover">
-      <div class="cover-badge">Sepolia Testnet · Live</div>
-      <h1>OXO Protocol<br><span>Bitcoin's DeFi Layer</span></h1>
+      <div class="cover-badge">Early Access Waitlist</div>
+      <h1>OXO Protocol<br><span>Building Bitcoin-Backed DeFi</span></h1>
       <p class="cover-sub">
         From digital gold to a living, breathing financial ecosystem —
         OXO brings Bitcoin into everyday use without changing Bitcoin.
@@ -522,11 +527,11 @@ footer a:hover { color: #48DAC8; }
         </div>
         <div class="cover-meta-item">
           <span class="cover-meta-label">Network</span>
-          <span class="cover-meta-val">Sepolia Testnet</span>
+          <span class="cover-meta-val">Pre-Public Testnet</span>
         </div>
         <div class="cover-meta-item">
           <span class="cover-meta-label">Status</span>
-          <span class="cover-meta-val">Live</span>
+          <span class="cover-meta-val">Audit Candidate</span>
         </div>
         <div class="cover-meta-item">
           <span class="cover-meta-label">Website</span>
@@ -546,17 +551,17 @@ footer a:hover { color: #48DAC8; }
       </p>
       <p>
         OXO Protocol is a Layer-1.5 infrastructure built on Ethereum that bridges Bitcoin
-        into a complete DeFi and payments ecosystem. Users deposit BTC and receive
+        into BTC-backed DeFi around oxoBTC. L1.5 is OXO's internal architecture term for coordinating Bitcoin-backed liquidity with EVM execution. Users deposit BTC and receive
         <strong>oxoBTC</strong>, a 1:1 backed on-chain representation that can be swapped,
-        lent, staked, used across chains, or spent via NFC-enabled apps — all while
-        remaining redeemable for real BTC at any time through the OXO bridge.
+        lent, staked, or used in swap and Bitcoin exit flows during the protocol roadmap - all while
+        redeemable for real BTC through the Phase 1 OXO bridge redemption flow.
       </p>
       <div class="callout">
         "OXO doesn't change Bitcoin. It changes what you can do with it."
       </div>
       <p>
-        The protocol is live on Sepolia testnet with all core modules deployed and auditable.
-        Mainnet launch will follow a competitive public security audit. No arbitrary deadline — security first.
+        The protocol is in early access / pre-public testnet and is an audit candidate built in public. Sepolia components may exist for internal review, and public participation opens later through the waitlist.
+        Mainnet launch will follow public testnet, third-party audit, final ZK/security review, and deployment validation. No arbitrary deadline - security first.
       </p>
     </section>
 
@@ -583,16 +588,16 @@ footer a:hover { color: #48DAC8; }
             <tr><td><strong>WBTC</strong></td><td>Custodial (BitGo)</td><td>KYC required, centralized custody, no native DeFi</td></tr>
             <tr><td><strong>tBTC</strong></td><td>Threshold signatures</td><td>6-hour mint delay, complex UX, limited integrations</td></tr>
             <tr><td><strong>cbBTC</strong></td><td>Coinbase custodial</td><td>Requires Coinbase account, US-centric</td></tr>
-            <tr><td><strong>OXO oxoBTC</strong></td><td>Relayer + multisig</td><td>~10 min mint, permissionless, full DeFi stack</td></tr>
+            <tr><td><strong>OXO oxoBTC</strong></td><td>Relayer + 3-of-5 multisig</td><td>Signer-attested minting, EVM DeFi modules, explicit Phase 1 custody assumptions</td></tr>
           </tbody>
         </table>
       </div>
 
       <h3 class="doc-h3">The Missing Layer</h3>
       <p>
-        Ethereum has its DeFi layer. Solana has its DeFi layer. Bitcoin — the largest
+        Ethereum has its DeFi layer. Bitcoin - the largest
         crypto asset by market cap — has no native, fully integrated DeFi and payments
-        layer. OXO is built to be exactly that.
+        layer. OXO is being built as an early BTC-backed DeFi layer focused on oxoBTC utility, treasury-routed yield, and controlled Bitcoin redemption flows.
       </p>
     </section>
 
@@ -603,10 +608,10 @@ footer a:hover { color: #48DAC8; }
 
       <h3 class="doc-h3">The Ecosystem Loop</h3>
       <p>
-        Once a user bridges BTC into OXO Protocol, they enter a self-contained financial
-        ecosystem. They can stay entirely within OXO, move to other EVM chains via
-        cross-chain bridges, and always return to BTC through the OXO exit bridge.
-        The protocol is designed so that OXO is always the entry <em>and</em> exit point
+        Once a user bridges BTC into OXO Protocol, they enter a BTC-backed financial
+        ecosystem. They can stay entirely within OXO, use configured EVM modules,
+        and request a return to BTC through the OXO bridge. Future cross-chain transfers of oxoBTC are planned, while BTC redemption remains through the OXO bridge path.
+        The protocol is designed so that OXO is the primary entry <em>and</em> redeem path
         for Bitcoin liquidity.
       </p>
 
@@ -663,24 +668,24 @@ footer a:hover { color: #48DAC8; }
           <line x1="435" y1="202" x2="468" y2="258" stroke="#1a2535" stroke-width="1.2" marker-end="url(#arr2)"/>
           <rect x="468" y="310" width="90" height="50" rx="8" fill="#0a1017" stroke="#1a2535" stroke-width="1.5"/>
           <text x="513" y="330" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600" font-family="Inter">CROSS-CHAIN</text>
-          <text x="513" y="347" text-anchor="middle" fill="#7a8fa6" font-size="10" font-family="Inter">OP/ARB/SOL</text>
+          <text x="513" y="347" text-anchor="middle" fill="#7a8fa6" font-size="10" font-family="Inter">Roadmap</text>
           <line x1="436" y1="212" x2="468" y2="332" stroke="#1a2535" stroke-width="1.2" marker-end="url(#arr2)"/>
           <!-- Other chains -->
           <rect x="600" y="310" width="90" height="50" rx="8" fill="#0c0a17" stroke="#1a2535" stroke-width="1.5"/>
-          <text x="645" y="332" text-anchor="middle" fill="#7a8fa6" font-size="11" font-family="Inter">OP · ARB</text>
+          <text x="645" y="332" text-anchor="middle" fill="#7a8fa6" font-size="11" font-family="Inter">Future</text>
           <text x="645" y="347" text-anchor="middle" fill="#7a8fa6" font-size="11" font-family="Inter">ETH · SOL</text>
           <line x1="558" y1="335" x2="598" y2="335" stroke="#1a2535" stroke-width="1.2" marker-end="url(#arr2)"/>
           <!-- Return arrow -->
           <path d="M645 360 Q645 375 380 375 Q215 375 215 234" fill="none" stroke="#4ecdc4" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arr)"/>
-          <text x="430" y="372" text-anchor="middle" fill="#4ecdc4" font-size="9" font-family="Inter">always exit via OXO</text>
+          <text x="430" y="372" text-anchor="middle" fill="#4ecdc4" font-size="9" font-family="Inter">redeem via OXO</text>
         </svg>
       </div>
 
       <h3 class="doc-h3">Key Design Principles</h3>
       <ul class="doc-list">
-        <li><strong>Non-custodial by design.</strong> Users hold oxoBTC directly. The bridge custodial layer is secured by a 3-of-5 multisig in Phase 1, transitioning to Threshold Signature Scheme (TSS) in Phase 2.</li>
-        <li><strong>OXO as the exit gate.</strong> Cross-chain transfers of oxoBTC are supported, but conversion back to real BTC is always performed through the OXO bridge. This creates durable protocol demand regardless of where users take their oxoBTC.</li>
-        <li><strong>Yield on Bitcoin.</strong> By depositing oxoBTC into the staking contract, users earn OXO emissions and protocol fee revenue — generating yield on an otherwise idle asset.</li>
+        <li><strong>EVM-side self-custody with explicit BTC custody.</strong> Users hold oxoBTC directly on EVM. BTC reserves are managed by a 3-of-5 multisig bridge custody model in Phase 1, with later roadmap custody upgrades targeted to reduce custody assumptions.</li>
+        <li><strong>OXO as the redeem path.</strong> Future cross-chain transfers of oxoBTC are planned, while BTC redemption remains through the OXO bridge path and Phase 1 relayer settlement.</li>
+        <li><strong>Protocol fee yield.</strong> By depositing oxoBTC into staking or staking OXO, users can earn configured rewards and protocol fee revenue where treasury routing is enabled.</li>
       </ul>
     </section>
 
@@ -709,7 +714,7 @@ footer a:hover { color: #48DAC8; }
           <line x1="350" y1="50" x2="350" y2="66" stroke="#48DAC8" stroke-width="1" marker-end="url(#a3)"/>
           <!-- LAYER 2: UI -->
           <rect x="20" y="68" width="660" height="34" rx="4" fill="rgba(255,255,255,0.03)" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>
-          <text x="350" y="88" text-anchor="middle" fill="rgba(255,255,255,0.6)" font-size="11" font-family="DM Sans,sans-serif" font-weight="500">User Interface — Web App · NFC Payments · Cross-Chain</text>
+          <text x="350" y="88" text-anchor="middle" fill="rgba(255,255,255,0.6)" font-size="11" font-family="DM Sans,sans-serif" font-weight="500">User Interface - Early Access App · Public Testnet Later</text>
           <line x1="350" y1="102" x2="350" y2="118" stroke="#48DAC8" stroke-width="1" marker-end="url(#a3)"/>
           <!-- LAYER 3: OXO Core -->
           <rect x="20" y="120" width="660" height="88" rx="4" fill="rgba(72,218,200,0.04)" stroke="#48DAC8" stroke-width="1.5"/>
@@ -726,7 +731,7 @@ footer a:hover { color: #48DAC8; }
           <text x="464" y="167" text-anchor="middle" fill="rgba(255,255,255,0.5)" font-size="9.5" font-family="DM Mono,monospace">ZK Rollup</text>
           <rect x="516" y="152" width="88" height="22" rx="3" fill="rgba(255,255,255,0.03)" stroke="rgba(255,255,255,0.07)" stroke-width="0.8"/>
           <text x="560" y="167" text-anchor="middle" fill="rgba(255,255,255,0.5)" font-size="9.5" font-family="DM Mono,monospace">FlashExit</text>
-          <text x="350" y="200" text-anchor="middle" fill="rgba(72,218,200,0.3)" font-size="9" font-family="DM Mono,monospace" letter-spacing="0.15em">BRIDGES BOTH NETWORKS — ALWAYS THE EXIT GATE</text>
+          <text x="350" y="200" text-anchor="middle" fill="rgba(72,218,200,0.3)" font-size="9" font-family="DM Mono,monospace" letter-spacing="0.15em">BRIDGES BOTH NETWORKS — REDEEM PATH</text>
           <!-- Arrows to L1s -->
           <line x1="195" y1="208" x2="195" y2="256" stroke="#f7931a" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#a3b)"/>
           <line x1="505" y1="208" x2="505" y2="256" stroke="#627eea" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#a3e)"/>
@@ -749,38 +754,37 @@ footer a:hover { color: #48DAC8; }
       <h3 class="doc-h3">oxoBTC Token</h3>
       <p>
         <code>oxoBTC</code> is an ERC-20 token with 8 decimal places (matching Bitcoin's satoshi precision).
-        Every unit of oxoBTC in circulation is backed 1:1 by BTC held in the bridge custody.
-        The token is minted exclusively by <code>BridgeV3</code> upon verified deposit and burned upon redemption.
+        oxoBTC is designed as a 1:1 BTC-backed representation, with BTC reserves held under the Phase 1 bridge custody model.
+        The token is minted exclusively by <code>BridgeV3</code> upon signer-attested deposit and burned when a redeem request is created.
       </p>
 
       <h3 class="doc-h3">BridgeV3</h3>
       <p>
-        The bridge operates as a relayer-signed mint system. When a user sends BTC to the protocol deposit address, an off-chain relayer detects the confirmed transaction, signs a mint digest using ECDSA, and submits it to the <code>mintAndTransfer()</code> function. Replay attacks are prevented via unique deposit IDs stored on-chain.
+        The bridge operates as a relayer + 3-of-5 signer-attested mint system. When a user sends BTC to the protocol deposit address, an off-chain relayer detects the confirmed transaction, collects signer attestations, and submits it to <code>mintAndTransfer()</code>. Replay attacks are prevented via unique deposit IDs stored on-chain.
       </p>
       <p>
         A <strong>0.1% bridge fee</strong> is charged on every mint and routed to the Protocol Treasury, which distributes it to stakers (70%), POL (20%), reserve (5%), and OXO buyback-burn (5%).
       </p>
       <div class="callout">
-        <strong>OXO fee discount:</strong> Users staking ≥1,000 OXO pay zero bridge fees.
+        <strong>OXO fee discount:</strong> Users staking ≥1,000 OXO can receive deposit bridge fee discounts where configured. Redemption fee design remains future roadmap work.
       </div>
 
       <h3 class="doc-h3">ZK Rollup</h3>
       <p>
-        The OXO ZK Rollup is a Groth16-based validity rollup built with Circom circuits.
-        Phase 1 supports <strong>256 transactions per batch</strong> with 8-account state management.
-        Increasing batch size from 256 to 1,024+ transactions requires only a circuit recompile
-        and a new trusted setup ceremony — not a protocol migration.
+        The OXO ZK Rollup component is under active testnet development. Production-grade ZK
+        security requires the final circuit, proving key, generated verifier, and public input
+        binding before it should secure real value.
       </p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Parameter</th><th>Phase 1 (live)</th><th>Phase 2 (roadmap)</th></tr></thead>
+          <thead><tr><th>Parameter</th><th>Phase 1 (testnet)</th><th>Phase 2 (roadmap)</th></tr></thead>
           <tbody>
             <tr><td>Tx per batch</td><td>256</td><td>1,024+</td></tr>
             <tr><td>Account state</td><td>8 accounts</td><td>Unbounded (Merkle tree)</td></tr>
-            <tr><td>Proof system</td><td>Groth16</td><td>PLONK / Halo2</td></tr>
+            <tr><td>Proof system</td><td>Mock/dev verifier separated from production path</td><td>Generated verifier with final circuit</td></tr>
             <tr><td>Sequencer</td><td>Centralized (low cost)</td><td>Decentralized (DAO)</td></tr>
-            <tr><td>Finality</td><td>~1 Ethereum block</td><td>~1 Ethereum block</td></tr>
-            <tr><td>Circuit upgrade</td><td>Recompile only</td><td>—</td></tr>
+            <tr><td>Public inputs</td><td>Batch ID enforced on-chain; full circuit binding pending</td><td>Final binding required</td></tr>
+            <tr><td>Circuit upgrade</td><td>Experimental</td><td>Formal upgrade process required</td></tr>
           </tbody>
         </table>
       </div>
@@ -795,7 +799,7 @@ footer a:hover { color: #48DAC8; }
         <div class="module">
           <div class="module-icon">🔁</div>
           <div class="module-name">AMM Swap</div>
-          <div class="module-desc">UniswapV2-fork DEX. oxoBTC/ETH, oxoBTC/USDT, OXO/ETH pairs. 0.3% swap fee, 50bps slippage protection.</div>
+          <div class="module-desc">UniswapV2-fork DEX. oxoBTC/ETH, oxoBTC/USDT, OXO/ETH pairs. 0.3% LP swap fee, 50bps slippage protection.</div>
         </div>
         <div class="module">
           <div class="module-icon">🏦</div>
@@ -810,21 +814,24 @@ footer a:hover { color: #48DAC8; }
         <div class="module">
           <div class="module-icon">⚡</div>
           <div class="module-name">FlashExit</div>
-          <div class="module-desc">Instant ETH→BTC exit via single swap. Large amounts auto-split into chunks. 0.1% exit fee.</div>
+          <div class="module-desc">ETH→oxoBTC swap plus bridge redeem request. Large amounts can be chunked. 0.1% FlashExit fee; BTC settlement is relayer-driven.</div>
         </div>
         <div class="module">
           <div class="module-icon">🔒</div>
           <div class="module-name">ZK Rollup</div>
-          <div class="module-desc">Groth16 validity rollup. Batch transactions off-chain, settle proofs on Ethereum. Low-cost L2 txs.</div>
+          <div class="module-desc">Experimental testnet rollup. Production ZK requires final circuits, generated verifier, and public input binding.</div>
         </div>
         <div class="module">
           <div class="module-icon">🌐</div>
           <div class="module-name">Cross-Chain</div>
-          <div class="module-desc">oxoBTC transferable to OP, ARB, ETH, SOL via LayerZero OFT. BTC exit always via OXO bridge.</div>
+          <div class="module-desc">Future cross-chain oxoBTC transfers. BTC redemption remains through the OXO bridge path.</div>
         </div>
       </div>
 
       <h3 class="doc-h3">Protocol Fee Flow</h3>
+      <p>
+        Configured protocol fees route through ProtocolTreasury and use the 70% stakers / 20% POL / 5% reserve / 5% buyback-burn split. Bridge deposit fees, configured lending interest share, and configured FlashExit fees are protocol revenue. AMM swap fees remain LP revenue unless a protocol fee switch is explicitly added.
+      </p>
       <div class="diagram">
         <svg width="680" height="260" viewBox="0 0 680 260" xmlns="http://www.w3.org/2000/svg" style="max-width:100%;height:auto;">
           <defs>
@@ -836,9 +843,9 @@ footer a:hover { color: #48DAC8; }
             </marker>
           </defs>
           <rect x="10" y="40" width="120" height="36" rx="6" fill="#0a1017" stroke="#1a2535" stroke-width="1.5"/>
-          <text x="70" y="62" text-anchor="middle" fill="#e2e8f0" font-size="11" font-family="Inter">Bridge Fee 0.1%</text>
+          <text x="70" y="62" text-anchor="middle" fill="#e2e8f0" font-size="11" font-family="Inter">Deposit Fee 0.1%</text>
           <rect x="10" y="92" width="120" height="36" rx="6" fill="#0a1017" stroke="#1a2535" stroke-width="1.5"/>
-          <text x="70" y="114" text-anchor="middle" fill="#e2e8f0" font-size="11" font-family="Inter">Swap Fee 0.3%</text>
+          <text x="70" y="114" text-anchor="middle" fill="#e2e8f0" font-size="11" font-family="Inter">LP Swap Fee 0.3%</text>
           <rect x="10" y="144" width="120" height="36" rx="6" fill="#0a1017" stroke="#1a2535" stroke-width="1.5"/>
           <text x="70" y="163" text-anchor="middle" fill="#e2e8f0" font-size="11" font-family="Inter">FlashExit Fee 0.1%</text>
           <rect x="10" y="196" width="120" height="36" rx="6" fill="#0a1017" stroke="#1a2535" stroke-width="1.5"/>
@@ -892,14 +899,14 @@ footer a:hover { color: #48DAC8; }
           <tbody>
             <tr>
               <td><strong>oxoBTC</strong></td>
-              <td>The core liquid asset. 1:1 fully backed, redeemable, non-yield-bearing by itself but highly composable across DeFi.</td>
+              <td>The core liquid asset. 1:1 BTC-backed, redeemable through the Phase 1 bridge path, non-yield-bearing by itself but highly composable across DeFi.</td>
               <td>Dynamic (mint/burn)</td>
               <td>8</td>
             </tr>
             <tr>
               <td><strong>OXO Token</strong></td>
               <td>The native protocol asset. Designed for value capture, governance, and fee utility.</td>
-              <td>Fixed — revealed at TGE</td>
+              <td>Sepolia: 50,000,000 OXO · mainnet/TGE tokenomics may differ</td>
               <td>18</td>
             </tr>
           </tbody>
@@ -911,7 +918,7 @@ footer a:hover { color: #48DAC8; }
         <div class="module">
           <div class="module-icon">💸</div>
           <div class="module-name">Fee Capture</div>
-          <div class="module-desc">A portion of protocol fees (bridge, swap, flash-exit) is routed to OXO stakers and the protocol treasury.</div>
+          <div class="module-desc">Configured protocol fees such as bridge deposit fees, FlashExit fees, and lending interest share are routed to OXO stakers and the protocol treasury. Swap fees remain LP revenue unless a protocol fee switch is added.</div>
         </div>
         <div class="module">
           <div class="module-icon">🔥</div>
@@ -932,15 +939,15 @@ footer a:hover { color: #48DAC8; }
           <tbody>
             <tr><td>Stake OXO</td><td>Earn a share of protocol fee revenue (ETH + oxoBTC)</td></tr>
             <tr><td>Hold OXO</td><td>Lending LTV boost — borrow more against your oxoBTC</td></tr>
-            <tr><td>Stake OXO (large)</td><td>Zero bridge fee — free BTC entry and exit</td></tr>
+            <tr><td>Stake OXO (large)</td><td>Deposit bridge fee discount for BTC entry/mint; redemption fee design remains future roadmap work</td></tr>
             <tr><td>OXO Governance</td><td>Vote on protocol parameters, fee rates, and treasury allocation</td></tr>
           </tbody>
         </table>
       </div>
 
       <div class="stats">
-        <div class="stat"><div class="stat-val">0.1%</div><div class="stat-lbl">Bridge fee</div></div>
-        <div class="stat"><div class="stat-val">0.3%</div><div class="stat-lbl">Swap fee</div></div>
+        <div class="stat"><div class="stat-val">0.1%</div><div class="stat-lbl">Deposit bridge fee</div></div>
+        <div class="stat"><div class="stat-val">0.3%</div><div class="stat-lbl">LP swap fee</div></div>
         <div class="stat"><div class="stat-val">5% APR</div><div class="stat-lbl">Lending interest</div></div>
         <div class="stat"><div class="stat-val">Buy &amp; Burn</div><div class="stat-lbl">From revenue</div></div>
         <div class="stat"><div class="stat-val">TGE</div><div class="stat-lbl">Full details</div></div>
@@ -955,12 +962,12 @@ footer a:hover { color: #48DAC8; }
       <h3 class="doc-h3">Bridge Custody</h3>
       <p>
         <strong>Phase 1 (current):</strong> 3-of-5 multisig relayer. Five independent
-        key holders must co-sign any mint operation. No single point of failure.
+        key holders must co-sign any mint operation. This reduces single-signer risk while retaining explicit Phase 1 custody assumptions.
       </p>
       <p>
-        <strong>Phase 2 (roadmap):</strong> Transition to Threshold Signature Scheme (TSS)
+        <strong>Phase 2 (roadmap):</strong> Roadmap custody upgrade research
         — a cryptographic protocol where the private key is never assembled in one place.
-        This eliminates custodial risk while maintaining operational speed.
+        This is intended to reduce custody assumptions while maintaining operational speed.
       </p>
 
       <h3 class="doc-h3">Smart Contract Security</h3>
@@ -969,7 +976,7 @@ footer a:hover { color: #48DAC8; }
         <table>
           <thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
           <tbody>
-            <tr><td>Replay attacks (bridge)</td><td>On-chain deposit ID mapping (<code>usedDigests</code>)</td></tr>
+            <tr><td>Replay attacks (bridge)</td><td>On-chain deposit ID mapping based on BTC txid, vout, deposit address, and BTC amount</td></tr>
             <tr><td>Reentrancy</td><td><code>ReentrancyGuard</code> on all fund-moving functions</td></tr>
             <tr><td>Oracle manipulation</td><td>Chainlink feeds with 1-hour staleness check</td></tr>
             <tr><td>Unauthorized mint</td><td>Role-based access (<code>MINTER_ROLE</code> + ECDSA signature)</td></tr>
@@ -981,7 +988,7 @@ footer a:hover { color: #48DAC8; }
 
       <h3 class="doc-h3">Liquidity Bootstrapping</h3>
       <p>
-        OXO Protocol addresses the cold-start problem through a phased, protocol-owned liquidity (POL)
+        OXO Protocol plans to address the cold-start problem through a phased, protocol-owned liquidity (POL)
         strategy rather than relying solely on external LPs.
       </p>
       <div class="table-wrap">
@@ -997,13 +1004,12 @@ footer a:hover { color: #48DAC8; }
       </div>
 
       <div class="notice">
-        Protocol-owned liquidity is non-withdrawable by design — LP tokens from <code>addPOL()</code> are held permanently in the Treasury contract. This provides a price floor and guarantees that the DEX remains functional regardless of external LP behavior.
+        Protocol-owned liquidity can be held by the Treasury contract where configured. POL design and withdrawal policy should be finalized before mainnet and should not be treated as a guaranteed price floor.
       </div>
 
       <h3 class="doc-h3">Audit Plan</h3>
       <p>
-        Pre-mainnet, OXO Protocol will run a competitive audit contest on Code4rena with a
-        minimum $15,000 reward pool. All findings will be publicly disclosed and resolved before launch.
+        Pre-mainnet, OXO Protocol will run third-party security review, including smart contract audit and final ZK circuit/security review. Any public contest scope and reward pool will be confirmed before launch.
       </p>
     </section>
 
@@ -1023,28 +1029,28 @@ footer a:hover { color: #48DAC8; }
           <div class="phase-dot active">✓</div>
           <div>
             <div class="phase-title">Phase 1 — Foundation <span style="color:rgba(72,218,200,0.7);font-size:11px;font-weight:300;margin-left:8px;">Current</span></div>
-            <div class="phase-sub">Core Smart Contracts Deployed · Sepolia Testnet Live (Bridge, Swap, Lending, Staking, ZK Rollup) · Early Access Waitlist Activation</div>
+            <div class="phase-sub">Core smart contracts in internal Sepolia review (Bridge, Swap, Lending, Staking, experimental ZK component) · Early Access Waitlist Activation</div>
           </div>
         </div>
         <div class="phase">
           <div class="phase-dot active">→</div>
           <div>
             <div class="phase-title">Phase 2 — Decentralization &amp; Hardening</div>
-            <div class="phase-sub">Incentivized Testnet (Points Program) · Threshold Signature Scheme (TSS) Integration · Competitive Public Security Audits (Code4rena) · LayerZero cross-chain (OP, ARB, SOL)</div>
+            <div class="phase-sub">Public Testnet (waitlist access) · Custody upgrade research · Competitive Public Security Audits · Future cross-chain research</div>
           </div>
         </div>
         <div class="phase">
           <div class="phase-dot">3</div>
           <div>
             <div class="phase-title">Phase 3 — Mainnet Genesis</div>
-            <div class="phase-sub">Ethereum Mainnet Deployment · Official Tokenomics Reveal &amp; TGE (Token Generation Event) · Protocol-Owned Liquidity Bootstrapping · OXO Governance Activation</div>
+            <div class="phase-sub">Ethereum Mainnet Deployment after audit and final circuit/security review · Official Tokenomics Reveal &amp; TGE (Token Generation Event) · Protocol-Owned Liquidity Bootstrapping · OXO Governance Activation</div>
           </div>
         </div>
         <div class="phase">
           <div class="phase-dot">4</div>
           <div>
             <div class="phase-title">Phase 4 — Expansion <span style="color:rgba(255,255,255,0.2);font-size:11px;font-weight:300;margin-left:8px;">Research Phase</span></div>
-            <div class="phase-sub">Omnichain oxoBTC (LayerZero to Solana, Arbitrum, and beyond) · NFC / Real-World Payments Integration · DAO Governance Handover · Bitcoin mass-adoption campaigns</div>
+            <div class="phase-sub">Future cross-chain oxoBTC research · Future real-world payments exploration · DAO Governance Handover · Bitcoin adoption campaigns</div>
           </div>
         </div>
       </div>
@@ -1053,30 +1059,30 @@ footer a:hover { color: #48DAC8; }
     <!-- 09. CONTRACTS -->
     <section class="doc-section" id="contracts">
       <span class="section-tag">09 · Contracts</span>
-      <h2 class="doc-h2">Deployed Contracts (Sepolia Testnet)</h2>
+      <h2 class="doc-h2">Contracts Under Review (Pre-Public Testnet)</h2>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Contract</th><th>Address</th></tr></thead>
           <tbody>
             <tr><td>oxoBTC Token</td><td><span class="addr">0xA6fB891D117ce6C03880168bADE140067ED44D78</span></td></tr>
             <tr><td>OXO Token</td><td><span class="addr">0xca0cd5448fabdfdc33f0795c871901c5e2bb60a8</span></td></tr>
-            <tr><td>BridgeV3</td><td><span class="addr">0xF89105BD4e016Dcc88bca896d43a4aD3C64c6083</span></td></tr>
+            <tr><td>BridgeV3</td><td><span class="addr">0xc54cDfF5a750b39d31bfB31dC5bbc7d4B6659091</span></td></tr>
             <tr><td>OXO Swap Factory</td><td><span class="addr">0xe969090d30f76e8b7969db2113d7572b5944e842</span></td></tr>
             <tr><td>OXO Swap Router</td><td><span class="addr">0xb898537873ab341557963db261563092c784e725</span></td></tr>
-            <tr><td>OXO Lending</td><td><span class="addr">0xd8f802BBeD0DB111f917C318caC196452da8DBb5</span></td></tr>
-            <tr><td>OXO Staking</td><td><span class="addr">0x54e8f0348EB1E531f72d94E89FF877bA6B9b460A</span></td></tr>
-            <tr><td>Protocol Treasury</td><td><span class="addr">0x9aB88742B75Cc82732df2648406cC52C9901985D</span></td></tr>
+            <tr><td>OXO Lending</td><td><span class="addr">0x80692E84b4b264ad5607b8F0C716d11Ee1Dc55Aa</span></td></tr>
+            <tr><td>OXO Staking</td><td><span class="addr">0xcdF58deF6beb212aF344220cFe2e2941809911E7</span></td></tr>
+            <tr><td>Protocol Treasury</td><td><span class="addr">0xFbA017A4C2d72C1DBDDd16B06fd312cfef6f8Af8</span></td></tr>
             <tr><td>Flash Exit</td><td><span class="addr">0x7aD326031a056e87d78178F8e08Fb998Cb8131F1</span></td></tr>
             <tr><td>OXO Rollup</td><td><span class="addr">0xb76f2de1fC31A374986B7622a4d89f6CBB3b89c9</span></td></tr>
-            <tr><td>ZK Verifier</td><td><span class="addr">0x9111fecE6167b1c12f84627D90A7E40aF07319FF</span></td></tr>
+            <tr><td>ZK Verifier (test/dev)</td><td><span class="addr">0x9111fecE6167b1c12f84627D90A7E40aF07319FF</span></td></tr>
           </tbody>
         </table>
       </div>
 
       <div class="disclaimer">
         <strong>Disclaimer:</strong> This litepaper is for informational purposes only.
-        OXO Protocol is currently deployed on Sepolia testnet. Mainnet contracts may differ
-        following the audit process. This document does not constitute financial or investment advice.
+        OXO Protocol components may exist on Sepolia for internal review. Public testnet access will open later through the waitlist. Mainnet contracts may differ
+        following audit, final ZK circuit review, and production deployment validation. This document does not constitute financial or investment advice.
         OXO tokens are utility tokens; past performance is not indicative of future results.
       </div>
     </section>
@@ -1098,7 +1104,7 @@ footer a:hover { color: #48DAC8; }
     OXO Protocol &nbsp;·&nbsp;
     <a href="https://www.oxoprotocol.com/" target="_blank">oxoprotocol.com</a> &nbsp;·&nbsp;
     <a href="https://x.com/oxoprotocol" target="_blank">@oxoprotocol</a> &nbsp;·&nbsp;
-    <a href="index.html">Launch App</a>
+    <a href="index.html#wl-email">Join Waitlist</a>
   </p>
   <p style="margin-top:8px;color:rgba(255,255,255,0.12);font-size:10px;">© 2026 OXO Protocol. All rights reserved.</p>
 </footer>

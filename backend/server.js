@@ -1,15 +1,14 @@
 // server.js - OXO Relayer (BTC <-> ETH Köprü)
 // ✅ GÜVENLİK PAKETİ: Webhook auth, retryFailed auth, BTC TX doğrulama eklendi.
 
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const express = require('express');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const { Low } = require('lowdb');
 const { JSONFile } = require('lowdb/node');
-const path = require('path');
-
 const ethers = require("ethers");
 const { JsonRpcProvider, Wallet, Contract, toBigInt } = ethers;
 const arrayify = ethers.getBytes;
@@ -20,26 +19,61 @@ const axios = require("axios");
 const crypto = require('crypto');
 const WebSocket = require('ws');
 const bitcoin = require('bitcoinjs-lib');
-const { BIP32Factory } = require('bip32');
 const { ECPairFactory } = require('ecpair');
 const ecc = require('@bitcoinerlab/secp256k1');
 const tinysecp = require('tiny-secp256k1');
 
 const db = require('./db');
+const {
+    BRIDGE_V3_ABI,
+    computeDepositId,
+    confirmationsFromStatus,
+    satoshisToOxoBtcUnits,
+    txidToBytes32,
+} = require('./lib/bridgeV3');
+const { deriveDepositAddress } = require('./lib/btcDepositAddress');
+const { getMissingProductionConfig } = require('./lib/productionConfig');
 const { createClient } = require('@supabase/supabase-js');
-const supabase = createClient(
-    process.env.SUPABASE_URL,
-    process.env.SUPABASE_SERVICE_KEY
-);
+const supabase = process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY
+    ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY)
+    : null;
 
-const bip32 = BIP32Factory(ecc);
+function loadDeploymentManifest() {
+    const network = process.env.DEPLOYMENT_NETWORK || process.env.NETWORK || 'sepolia';
+    const file = path.join(__dirname, '..', 'deployments', `${network}.json`);
+    try {
+        const manifest = JSON.parse(require('fs').readFileSync(file, 'utf8'));
+        return {
+            contracts: manifest.contracts || {},
+            config: manifest.config || {},
+        };
+    } catch {
+        return { contracts: {}, config: {} };
+    }
+}
+
+const DEPLOYMENT = loadDeploymentManifest();
+const DEPLOYMENT_CONTRACTS = DEPLOYMENT.contracts;
+
 const ECPair = ECPairFactory(ecc);
 bitcoin.initEccLib(ecc);
 
 const app = express();
 app.set('trust proxy', 1); // Ngrok / reverse proxy desteği
 const PORT = process.env.PORT || 3001;
-app.use(cors());
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean);
+
+app.use(cors({
+    origin(origin, callback) {
+        if (!origin) return callback(null, true);
+        if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+        return callback(new Error('Not allowed by CORS'));
+    },
+    credentials: true,
+}));
 
 // =================================================================================
 // ✅ RATE LIMITING — Brute force ve spam koruması
@@ -108,8 +142,12 @@ app.get('/', (req, res) => res.status(200).send("Relayer Server Aktif."));
 // LOWDB FALLBACK KURULUMU
 // (Yalnızca DATABASE_URL tanımlı değilse / db.connect() başarısız olursa kullanılır)
 // =================================================================================
-let usersDB, processedTXsDB, failedTXsDB, waitlistDB;
+let usersDB, processedTXsDB, failedTXsDB, waitlistDB, redeemTXsDB;
 const inFlight    = new Set();
+const mintQueue = [];
+const mintQueued = new Map();
+const confirmationPolls = new Set();
+let mintActiveCount = 0;
 const redeemInFlight = new Set(); // çift execution koruması (redeemHash bazlı)
 let mempoolWS = null;
 
@@ -147,6 +185,11 @@ let wsReconnectDelay = 5000;
 const WS_MAX_DELAY = 60000;
 
 async function setupLowDB() {
+    if (IS_PRODUCTION) {
+        console.error('Production requires DATABASE_URL/PostgreSQL; LowDB fallback is disabled.');
+        process.exit(1);
+    }
+
     const usersAdapter = new JSONFile(path.join(__dirname, 'users.json'));
     usersDB = new Low(usersAdapter, { users: [] });
     await usersDB.read();
@@ -163,6 +206,10 @@ async function setupLowDB() {
     waitlistDB = new Low(waitlistAdapter, { emails: [] });
     await waitlistDB.read();
 
+    const redeemTXsAdapter = new JSONFile(path.join(__dirname, 'redeem_txs.json'));
+    redeemTXsDB = new Low(redeemTXsAdapter, { redeemTXs: [] });
+    await redeemTXsDB.read();
+
     console.log("💾 LowDB veritabanları başarıyla yüklendi.");
 }
 
@@ -171,14 +218,27 @@ async function setupLowDB() {
 // Postgres bağlıysa db.* kullan, değilse lowdb fallback.
 // =================================================================================
 
+function normalizeEthAddress(ethAddress) {
+    return String(ethAddress || '').toLowerCase();
+}
+
+function nextLowDbDepositIndex() {
+    const indexes = usersDB.data.users
+        .map(u => u.depositIndex ?? u.deposit_index)
+        .filter(v => Number.isSafeInteger(Number(v)))
+        .map(Number);
+    return indexes.length > 0 ? Math.max(...indexes) + 1 : usersDB.data.users.length;
+}
+
 async function dbGetUser(ethAddress) {
+    const normalized = normalizeEthAddress(ethAddress);
     if (db.isConnected()) {
-        return await db.getUser(ethAddress);
+        return await db.getUser(normalized);
     }
     await usersDB.read();
-    const u = usersDB.data.users.find(u => u.metamaskAddress === ethAddress);
+    const u = usersDB.data.users.find(u => normalizeEthAddress(u.metamaskAddress) === normalized);
     if (!u) return null;
-    return { eth_address: u.metamaskAddress, btc_address: u.btcAddress };
+    return { eth_address: normalizeEthAddress(u.metamaskAddress), btc_address: u.btcAddress, deposit_index: u.depositIndex ?? u.deposit_index };
 }
 
 async function dbGetUserByBtc(btcAddress) {
@@ -191,16 +251,54 @@ async function dbGetUserByBtc(btcAddress) {
     return { eth_address: u.metamaskAddress, btc_address: u.btcAddress };
 }
 
-async function dbCreateUser(ethAddress, btcAddress) {
+async function dbCreateUser(ethAddress) {
+    const normalized = normalizeEthAddress(ethAddress);
     if (db.isConnected()) {
-        return await db.createUser(ethAddress, btcAddress);
+        return await db.createUserWithDepositAddress(normalized, getDepositAddressForIndex);
     }
     await usersDB.read();
-    const existing = usersDB.data.users.find(u => u.metamaskAddress === ethAddress);
+    const existing = usersDB.data.users.find(u => normalizeEthAddress(u.metamaskAddress) === normalized);
     if (!existing) {
-        usersDB.data.users.push({ metamaskAddress: ethAddress, btcAddress, createdAt: new Date() });
+        const depositIndex = nextLowDbDepositIndex();
+        const btcAddress = getDepositAddressForIndex(depositIndex);
+        usersDB.data.users.push({
+            metamaskAddress: normalized,
+            btcAddress,
+            depositIndex,
+            createdAt: new Date(),
+        });
+        await usersDB.write();
+        return { eth_address: normalized, btc_address: btcAddress, deposit_index: depositIndex };
+    }
+    return { eth_address: normalizeEthAddress(existing.metamaskAddress), btc_address: existing.btcAddress, deposit_index: existing.depositIndex ?? existing.deposit_index };
+}
+
+async function dbEnsureUserDepositAddress(user) {
+    if (!user) return null;
+    const normalized = normalizeEthAddress(user.eth_address || user.metamaskAddress);
+    if (db.isConnected()) {
+        return await db.ensureUserDepositAddress(normalized, getDepositAddressForIndex);
+    }
+
+    await usersDB.read();
+    const existing = usersDB.data.users.find(u => normalizeEthAddress(u.metamaskAddress) === normalized);
+    if (!existing) return null;
+
+    let depositIndex = existing.depositIndex ?? existing.deposit_index;
+    if (!Number.isSafeInteger(Number(depositIndex))) {
+        depositIndex = nextLowDbDepositIndex();
+    } else {
+        depositIndex = Number(depositIndex);
+    }
+
+    const expectedAddress = getDepositAddressForIndex(depositIndex);
+    if (existing.btcAddress !== expectedAddress || Number(existing.depositIndex ?? existing.deposit_index) !== depositIndex) {
+        existing.btcAddress = expectedAddress;
+        existing.depositIndex = depositIndex;
         await usersDB.write();
     }
+
+    return { eth_address: normalized, btc_address: expectedAddress, deposit_index: depositIndex };
 }
 
 async function dbGetAllUsers() {
@@ -212,24 +310,150 @@ async function dbGetAllUsers() {
     return usersDB.data.users;
 }
 
-async function dbGetProcessedTx(txid) {
+async function dbGetProcessedTx(txid, vout = null) {
     if (db.isConnected()) {
-        return await db.getProcessedTx(txid);
+        return await db.getProcessedTx(txid, vout);
     }
     await processedTXsDB.read();
-    const t = processedTXsDB.data.processedTXs.find(t => t.txid === txid);
+    const t = processedTXsDB.data.processedTXs.find(t =>
+        t.txid === txid && (vout === null || Number(t.vout || 0) === Number(vout))
+    );
     if (!t) return null;
-    return { txid: t.txid, eth_address: t.ethAddress, btc_amount: t.btcAmount, eth_tx_hash: t.ethTxHash, created_at: t.timestamp };
+    return {
+        txid: t.txid,
+        vout: t.vout || 0,
+        deposit_address: t.depositAddress,
+        deposit_id: t.depositId,
+        state: t.state || 'completed',
+        eth_address: t.ethAddress,
+        btc_amount: t.btcAmount,
+        eth_tx_hash: t.ethTxHash,
+        error: t.error,
+        created_at: t.timestamp,
+        updated_at: t.updatedAt || t.timestamp,
+    };
 }
 
-async function dbAddProcessedTx({ txid, ethAddress, btcAmount, ethTxHash }) {
+async function dbGetProcessedDeposit({ txid, vout, depositId }) {
     if (db.isConnected()) {
-        return await db.addProcessedTx({ txid, ethAddress, btcAmount, ethTxHash });
+        return await db.getProcessedDeposit({ txid, vout, depositId });
+    }
+    await processedTXsDB.read();
+    const t = processedTXsDB.data.processedTXs.find(t =>
+        (t.txid === txid && Number(t.vout || 0) === Number(vout)) ||
+        (depositId && t.depositId === depositId)
+    );
+    if (!t) return null;
+    return {
+        txid: t.txid,
+        vout: t.vout || 0,
+        deposit_address: t.depositAddress,
+        deposit_id: t.depositId,
+        state: t.state || 'completed',
+        eth_address: t.ethAddress,
+        btc_amount: t.btcAmount,
+        eth_tx_hash: t.ethTxHash,
+        error: t.error,
+        created_at: t.timestamp,
+        updated_at: t.updatedAt || t.timestamp,
+    };
+}
+
+async function dbAddProcessedTx({ txid, vout = 0, depositAddress = null, depositId = null, state = 'completed', ethAddress, btcAmount, ethTxHash }) {
+    if (db.isConnected()) {
+        return await db.addProcessedTx({ txid, vout, depositAddress, depositId, state, ethAddress, btcAmount, ethTxHash });
+    }
+    await processedTXsDB.read();
+    const existing = processedTXsDB.data.processedTXs.find(t =>
+        (t.txid === txid && Number(t.vout || 0) === Number(vout)) ||
+        (depositId && t.depositId === depositId)
+    );
+    if (existing) {
+        existing.depositAddress = existing.depositAddress || depositAddress;
+        existing.depositId = existing.depositId || depositId;
+        existing.state = state;
+        existing.ethAddress = ethAddress;
+        existing.btcAmount = btcAmount;
+        existing.ethTxHash = ethTxHash || existing.ethTxHash;
+        existing.error = null;
+        existing.updatedAt = new Date();
+        await processedTXsDB.write();
+        return existing;
     }
     processedTXsDB.data.processedTXs.push({
-        txid, ethAddress, btcAmount, timestamp: new Date(), ethTxHash
+        txid, vout, depositAddress, depositId, state, ethAddress, btcAmount, timestamp: new Date(), updatedAt: new Date(), ethTxHash, error: null
     });
     await processedTXsDB.write();
+}
+
+async function dbUpsertMintProcessing({ txid, vout = 0, depositAddress = null, depositId = null, ethAddress, btcAmount }) {
+    if (db.isConnected()) {
+        return await db.upsertMintProcessing({ txid, vout, depositAddress, depositId, ethAddress, btcAmount });
+    }
+    await processedTXsDB.read();
+    let tx = processedTXsDB.data.processedTXs.find(t =>
+        (t.txid === txid && Number(t.vout || 0) === Number(vout)) ||
+        (depositId && t.depositId === depositId)
+    );
+    if (!tx) {
+        tx = {
+            txid, vout, depositAddress, depositId,
+            state: 'minting',
+            ethAddress,
+            btcAmount,
+            ethTxHash: null,
+            error: null,
+            timestamp: new Date(),
+            updatedAt: new Date(),
+        };
+        processedTXsDB.data.processedTXs.push(tx);
+    } else {
+        tx.depositAddress = tx.depositAddress || depositAddress;
+        tx.depositId = tx.depositId || depositId;
+        tx.ethAddress = ethAddress;
+        tx.btcAmount = btcAmount;
+        tx.updatedAt = new Date();
+    }
+    await processedTXsDB.write();
+    return tx;
+}
+
+async function dbMarkMintEthSent({ txid, vout = 0, ethTxHash }) {
+    if (db.isConnected()) return await db.markMintEthSent({ txid, vout, ethTxHash });
+    await processedTXsDB.read();
+    const tx = processedTXsDB.data.processedTXs.find(t => t.txid === txid && Number(t.vout || 0) === Number(vout));
+    if (!tx) return null;
+    tx.state = 'eth_sent';
+    tx.ethTxHash = ethTxHash;
+    tx.error = null;
+    tx.updatedAt = new Date();
+    await processedTXsDB.write();
+    return tx;
+}
+
+async function dbMarkMintCompleted({ txid, vout = 0, ethTxHash = null }) {
+    if (db.isConnected()) return await db.markMintCompleted({ txid, vout, ethTxHash });
+    await processedTXsDB.read();
+    const tx = processedTXsDB.data.processedTXs.find(t => t.txid === txid && Number(t.vout || 0) === Number(vout));
+    if (!tx) return null;
+    tx.state = 'completed';
+    tx.ethTxHash = ethTxHash || tx.ethTxHash;
+    tx.error = null;
+    tx.updatedAt = new Date();
+    await processedTXsDB.write();
+    return tx;
+}
+
+async function dbMarkMintFailed({ txid, vout = 0, error }) {
+    if (db.isConnected()) return await db.markMintFailed({ txid, vout, error });
+    await processedTXsDB.read();
+    const tx = processedTXsDB.data.processedTXs.find(t => t.txid === txid && Number(t.vout || 0) === Number(vout));
+    if (!tx) return null;
+    tx.state = 'failed';
+    tx.error = error;
+    tx.updatedAt = new Date();
+    await processedTXsDB.write();
+    return tx;
 }
 
 async function dbGetRecentMints(ethAddress, hours = 2) {
@@ -245,6 +469,7 @@ async function dbGetRecentMints(ethAddress, hours = 2) {
             eth_address: tx.ethAddress,
             btc_amount: tx.btcAmount,
             eth_tx_hash: tx.ethTxHash,
+            state: tx.state || 'completed',
             created_at: tx.timestamp,
         }))
         .filter(tx => new Date(tx.created_at).getTime() >= cutoff)
@@ -256,7 +481,9 @@ async function dbGetAllProcessedTxids() {
         return await db.getAllProcessedTxids();
     }
     await processedTXsDB.read();
-    return new Set(processedTXsDB.data.processedTXs.map(t => t.txid));
+    return new Set(processedTXsDB.data.processedTXs.flatMap(t =>
+        [t.txid, `${t.txid}:${t.vout || 0}`, t.depositId].filter(Boolean)
+    ));
 }
 
 async function dbGetFailedTx(txid) {
@@ -266,17 +493,26 @@ async function dbGetFailedTx(txid) {
     await failedTXsDB.read();
     const t = failedTXsDB.data.failedTXs.find(t => t.txid === txid);
     if (!t) return null;
-    return { txid: t.txid, eth_address: t.ethAddress, btc_amount: t.btcAmount, error: t.error, retried: t.retried || false };
+    return {
+        txid: t.txid,
+        vout: t.vout || 0,
+        deposit_address: t.depositAddress,
+        deposit_id: t.depositId,
+        eth_address: t.ethAddress,
+        btc_amount: t.btcAmount,
+        error: t.error,
+        retried: t.retried || false,
+    };
 }
 
 async function dbAddFailedTx({ txid, ethAddress, btcAmount, error }) {
     if (db.isConnected()) {
-        return await db.addFailedTx({ txid, ethAddress, btcAmount, error });
+        return await db.addFailedTx(arguments[0]);
     }
     await failedTXsDB.read();
     if (!failedTXsDB.data.failedTXs.some(t => t.txid === txid)) {
         failedTXsDB.data.failedTXs.push({
-            txid, ethAddress, btcAmount, timestamp: new Date(),
+            ...arguments[0], timestamp: new Date(),
             error, ethTxHash: 'Yok', retried: false
         });
         await failedTXsDB.write();
@@ -288,6 +524,9 @@ async function dbGetUnretriedFailed() {
         const rows = await db.getUnretriedFailed();
         return rows.map(r => ({
             txid: r.txid,
+            vout: r.vout || 0,
+            depositAddress: r.deposit_address,
+            depositId: r.deposit_id,
             ethAddress: r.eth_address,
             btcAmount: r.btc_amount,
             error: r.error,
@@ -296,7 +535,15 @@ async function dbGetUnretriedFailed() {
     await failedTXsDB.read();
     return failedTXsDB.data.failedTXs
         .filter(t => !t.retried)
-        .map(t => ({ txid: t.txid, ethAddress: t.ethAddress, btcAmount: t.btcAmount, error: t.error }));
+        .map(t => ({
+            txid: t.txid,
+            vout: t.vout || 0,
+            depositAddress: t.depositAddress,
+            depositId: t.depositId,
+            ethAddress: t.ethAddress,
+            btcAmount: t.btcAmount,
+            error: t.error,
+        }));
 }
 
 async function dbMarkRetried(txid) {
@@ -311,6 +558,96 @@ async function dbMarkRetried(txid) {
     }
 }
 
+async function dbGetRedeemTx(redeemHash) {
+    if (db.isConnected()) {
+        return await db.getRedeemTx(redeemHash);
+    }
+    await redeemTXsDB.read();
+    return redeemTXsDB.data.redeemTXs.find(r => r.redeemHash === redeemHash || r.redeem_hash === redeemHash) || null;
+}
+
+async function dbUpsertRedeemProcessing({ redeemHash, ethAddress, btcAddress, amountSats }) {
+    if (db.isConnected()) {
+        return await db.upsertRedeemProcessing({ redeemHash, ethAddress, btcAddress, amountSats });
+    }
+    await redeemTXsDB.read();
+    let row = redeemTXsDB.data.redeemTXs.find(r => r.redeemHash === redeemHash || r.redeem_hash === redeemHash);
+    const now = new Date().toISOString();
+    if (!row) {
+        row = {
+            redeemHash,
+            redeem_hash: redeemHash,
+            ethAddress,
+            eth_address: ethAddress,
+            btcAddress,
+            btc_address: btcAddress,
+            amountSats,
+            amount_sats: amountSats,
+            state: 'processing',
+            btcTxHash: null,
+            btc_tx_hash: null,
+            error: null,
+            createdAt: now,
+            updatedAt: now,
+        };
+        redeemTXsDB.data.redeemTXs.push(row);
+    } else {
+        row.ethAddress = row.ethAddress || ethAddress;
+        row.eth_address = row.eth_address || ethAddress;
+        row.btcAddress = btcAddress;
+        row.btc_address = btcAddress;
+        row.amountSats = amountSats;
+        row.amount_sats = amountSats;
+        row.updatedAt = now;
+    }
+    await redeemTXsDB.write();
+    return row;
+}
+
+async function dbMarkRedeemBtcSent(redeemHash, btcTxHash) {
+    if (db.isConnected()) {
+        return await db.markRedeemBtcSent(redeemHash, btcTxHash);
+    }
+    await redeemTXsDB.read();
+    const row = redeemTXsDB.data.redeemTXs.find(r => r.redeemHash === redeemHash || r.redeem_hash === redeemHash);
+    if (!row) return null;
+    row.btcTxHash = btcTxHash;
+    row.btc_tx_hash = btcTxHash;
+    row.state = 'btc_sent';
+    row.error = null;
+    row.updatedAt = new Date().toISOString();
+    await redeemTXsDB.write();
+    return row;
+}
+
+async function dbMarkRedeemCompleted(redeemHash) {
+    if (db.isConnected()) {
+        return await db.markRedeemCompleted(redeemHash);
+    }
+    await redeemTXsDB.read();
+    const row = redeemTXsDB.data.redeemTXs.find(r => r.redeemHash === redeemHash || r.redeem_hash === redeemHash);
+    if (!row) return null;
+    row.state = 'completed';
+    row.error = null;
+    row.updatedAt = new Date().toISOString();
+    await redeemTXsDB.write();
+    return row;
+}
+
+async function dbMarkRedeemFailed(redeemHash, state, error) {
+    if (db.isConnected()) {
+        return await db.markRedeemFailed(redeemHash, state, error);
+    }
+    await redeemTXsDB.read();
+    const row = redeemTXsDB.data.redeemTXs.find(r => r.redeemHash === redeemHash || r.redeem_hash === redeemHash);
+    if (!row) return null;
+    row.state = state;
+    row.error = error;
+    row.updatedAt = new Date().toISOString();
+    await redeemTXsDB.write();
+    return row;
+}
+
 // =================================================================================
 // KONFİGÜRASYON
 // =================================================================================
@@ -319,7 +656,9 @@ const BLOCKCYPHER_TOKEN       = process.env.BLOCKCYPHER_TOKEN;
 const BLOCKCYPHER_WEBHOOK_URL = "https://api.blockcypher.com/v1/btc/test3/hooks";
 const BTC_API_URL             = "https://api.blockcypher.com/v1/btc/test3";
 
-const BRIDGE_CONTRACT_ADDRESS = process.env.BRIDGE_CONTRACT_ADDRESS;
+const BRIDGE_CONTRACT_ADDRESS = process.env.BRIDGE_CONTRACT_ADDRESS || DEPLOYMENT_CONTRACTS.bridge;
+const OXOBTC_CONTRACT_ADDRESS = process.env.OXOBTC_TOKEN_ADDRESS || process.env.OXOBTC_ADDRESS || DEPLOYMENT_CONTRACTS.oxoBTC;
+const IS_PRODUCTION           = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
 const SIGNER_PRIVATE_KEY      = process.env.SIGNER_PRIVATE_KEY; // Geriye uyumluluk için (tek relayer)
 const NGROK_PUBLIC_URL        = process.env.NGROK_PUBLIC_URL;
 
@@ -327,11 +666,21 @@ const NGROK_PUBLIC_URL        = process.env.NGROK_PUBLIC_URL;
 // RELAYER_KEYS: virgülle ayrılmış private key listesi (ör: key1,key2,key3)
 // Tanımlı değilse SIGNER_PRIVATE_KEY'e fallback (tek relayer modu)
 const RELAYER_KEYS_RAW   = process.env.RELAYER_KEYS || SIGNER_PRIVATE_KEY || '';
-const SIGNER_THRESHOLD   = parseInt(process.env.SIGNER_THRESHOLD || '1', 10);
+const SIGNER_THRESHOLD   = parseInt(process.env.SIGNER_THRESHOLD || '3', 10);
+const BTC_REQUIRED_CONFIRMATIONS = parseInt(process.env.BTC_REQUIRED_CONFIRMATIONS || '3', 10);
+const MINT_WORKER_CONCURRENCY = Math.max(1, parseInt(process.env.MINT_WORKER_CONCURRENCY || '1', 10));
 
 const KEY_1_WIF = process.env.KEY_1_WIF;
 const KEY_2_WIF = process.env.KEY_2_WIF;
 const KEY_3_WIF = process.env.KEY_3_WIF;
+const KEY_4_WIF = process.env.KEY_4_WIF;
+const KEY_5_WIF = process.env.KEY_5_WIF;
+const BTC_MULTISIG_THRESHOLD = parseInt(process.env.BTC_MULTISIG_THRESHOLD || '3', 10);
+const REQUIRE_BTC_3_OF_5 = process.env.REQUIRE_BTC_3_OF_5 === 'true';
+const BTC_DEPOSIT_XPUB = process.env.BTC_DEPOSIT_XPUB || '';
+const BTC_DEPOSIT_DERIVATION = process.env.BTC_DEPOSIT_DERIVATION || '0';
+const BTC_DEPOSIT_ADDRESS_TYPE = process.env.BTC_DEPOSIT_ADDRESS_TYPE || 'p2sh-p2wpkh';
+const BTC_NETWORK = process.env.BTC_NETWORK || 'testnet';
 
 // ✅ YENİ: Webhook ve admin işlemleri için secret'lar
 const WEBHOOK_SECRET   = process.env.WEBHOOK_SECRET;    // BlockCypher webhook doğrulama
@@ -349,11 +698,27 @@ if (mintPaused) console.warn('⛔  UYARI: MINT_PAUSED=true — mint işlemleri d
 
 // Başlangıçta kritik env değişkenlerini kontrol et
 function checkEnvVars() {
+    if (IS_PRODUCTION) {
+        const prodMissing = [];
+        if (!process.env.DATABASE_URL) prodMissing.push('DATABASE_URL');
+        if (!SEPOLIA_RPC_URL) prodMissing.push('RPC_URL/SEPOLIA_RPC_URL');
+        if (!BRIDGE_CONTRACT_ADDRESS) prodMissing.push('BRIDGE_ADDRESS/BRIDGE_CONTRACT_ADDRESS');
+        if (!OXOBTC_CONTRACT_ADDRESS) prodMissing.push('OXOBTC_ADDRESS/OXOBTC_TOKEN_ADDRESS');
+        if (!WEBHOOK_SECRET) prodMissing.push('WEBHOOK_SECRET');
+        if (!ADMIN_API_SECRET) prodMissing.push('ADMIN_API_SECRET');
+        if (!NGROK_PUBLIC_URL) prodMissing.push('NGROK_PUBLIC_URL');
+        if (prodMissing.length > 0) {
+            console.error(`Production config missing: ${prodMissing.join(', ')}`);
+            process.exit(1);
+        }
+    }
+
     const required = [
-        'SEPOLIA_RPC_URL', 'BRIDGE_CONTRACT_ADDRESS',
+        'SEPOLIA_RPC_URL',
         'KEY_1_WIF', 'KEY_2_WIF', 'KEY_3_WIF', 'NGROK_PUBLIC_URL'
     ];
     const missing = required.filter(k => !process.env[k]);
+    if (!BRIDGE_CONTRACT_ADDRESS) missing.push('BRIDGE_CONTRACT_ADDRESS');
     if (missing.length > 0) {
         console.error(`❌ KRİTİK: Eksik env değişkenleri: ${missing.join(', ')}`);
         process.exit(1);
@@ -366,19 +731,31 @@ function checkEnvVars() {
     if (!WEBHOOK_SECRET) {
         console.warn("⚠️  UYARI: WEBHOOK_SECRET tanımlı değil! Webhook'lar doğrulanamayacak.");
     }
+    const btcKeyCount = [KEY_1_WIF, KEY_2_WIF, KEY_3_WIF, KEY_4_WIF, KEY_5_WIF].filter(Boolean).length;
+    if (REQUIRE_BTC_3_OF_5 && (btcKeyCount < 5 || BTC_MULTISIG_THRESHOLD !== 3)) {
+        console.error('❌ KRİTİK: REQUIRE_BTC_3_OF_5=true iken KEY_1..KEY_5 ve BTC_MULTISIG_THRESHOLD=3 gerekli.');
+        process.exit(1);
+    }
+    if (btcKeyCount < 5 || BTC_MULTISIG_THRESHOLD !== 3) {
+        console.warn(`⚠️  UYARI: BTC custody ${BTC_MULTISIG_THRESHOLD}-of-${btcKeyCount} çalışıyor. Public iddia 3-of-5 ise KEY_1..KEY_5 ve BTC_MULTISIG_THRESHOLD=3 kullan.`);
+    }
     if (!ADMIN_API_SECRET) {
-        console.warn("⚠️  UYARI: ADMIN_API_SECRET tanımlı değil! /retryFailed herkese açık.");
+        console.warn("⚠️  UYARI: ADMIN_API_SECRET tanımlı değil! Admin endpointleri kapalı kalacak.");
+    }
+    if (!BTC_DEPOSIT_XPUB) {
+        console.error('❌ KRİTİK: BTC_DEPOSIT_XPUB tanımlı değil. Public ETH adresinden BTC private key türeten eski model kaldırıldı.');
+        process.exit(1);
+    }
+    try {
+        const sampleDepositAddress = getDepositAddressForIndex(0);
+        console.log(`✅ BTC deposit xpub doğrulandı. Örnek index 0 adresi: ${sampleDepositAddress}`);
+    } catch (e) {
+        console.error(`❌ KRİTİK: BTC_DEPOSIT_XPUB/BTC_DEPOSIT_DERIVATION geçersiz: ${e.message}`);
+        process.exit(1);
     }
 }
 
-const BRIDGE_ABI = [
-    "function mintAndTransfer(address _to, uint256 _amount, bytes32 _depositId, bytes[] _signatures)",
-    "function computeDigest(address to, uint256 amount, bytes32 depositId) view returns (bytes32)",
-    "function markProcessing(bytes32 redeemHash)",
-    "function markRedeemCompleted(bytes32 redeemHash, uint256 amount)",
-    "function getRedeemInfo(bytes32 redeemHash) view returns (tuple(address user, string btcAddress, uint256 amount, uint8 state, uint256 requestedAt))",
-    "event RedeemRequested(address indexed ethAddress, string btcAddress, uint256 amount, bytes32 indexed redeemHash, uint256 nonce, uint256 chainId)"
-];
+const BRIDGE_ABI = BRIDGE_V3_ABI;
 
 const provider = new JsonRpcProvider(SEPOLIA_RPC_URL);
 
@@ -456,8 +833,11 @@ async function estimateGasWithBuffer(contract, method, args) {
 // ✅ GÜVENLİK MİDDLEWARE: /retryFailed için admin auth
 // =================================================================================
 function adminAuth(req, res, next) {
-    // ADMIN_API_SECRET tanımlı değilse ve production değilsek geç
-    if (!ADMIN_API_SECRET) return next();
+    // ADMIN_API_SECRET tanımlı değilse admin endpointleri fail-closed kalır.
+    if (!ADMIN_API_SECRET) {
+        console.error('[AUTH] ADMIN_API_SECRET tanımlı değil; admin isteği reddedildi.');
+        return res.status(503).json({ error: 'Admin API secret yapılandırılmamış.' });
+    }
 
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1]; // "Bearer <token>"
@@ -476,12 +856,23 @@ function verifyBlockCypherWebhook(req) {
     // WEBHOOK_SECRET tanımlı değilse doğrulamayı atla (uyarı zaten verildi)
     if (!WEBHOOK_SECRET) return true;
 
+    const urlSecret = req.query?.secret;
+    if (typeof urlSecret === 'string') {
+        try {
+            return crypto.timingSafeEqual(
+                Buffer.from(urlSecret),
+                Buffer.from(WEBHOOK_SECRET)
+            );
+        } catch {
+            return false;
+        }
+    }
+
     // x-eventid bir HMAC imzası değil, BlockCypher'ın event UUID'sidir.
     // BlockCypher HMAC imzası ancak webhook kaydında 'secret' alanı verilirse
-    // x-blockcypher-signature header'ıyla gelir. registerWebhook()'ta secret
-    // verilmediği için bu header gelmez — doğrulamayı geç.
+    // x-blockcypher-signature header'ıyla gelir.
     const signature = req.headers['x-blockcypher-signature'];
-    if (!signature) return true;
+    if (!signature || typeof signature !== 'string') return false;
 
     const rawBody = req.body; // raw buffer
     const expectedSig = crypto
@@ -490,6 +881,7 @@ function verifyBlockCypherWebhook(req) {
         .digest('hex');
 
     try {
+        if (signature.length !== expectedSig.length) return false;
         return crypto.timingSafeEqual(
             Buffer.from(signature, 'hex'),
             Buffer.from(expectedSig, 'hex')
@@ -503,30 +895,37 @@ function verifyBlockCypherWebhook(req) {
 // ✅ GÜVENLİK: BTC TX'i BlockCypher'dan bağımsız olarak doğrula
 // Webhook'taki veriyi körü körüne kabul etme — blockchain'den teyit et
 // =================================================================================
-async function verifyBtcTransaction(txHash, expectedBtcAddress, expectedAmountSats) {
+async function getMempoolTipHeight() {
+    const response = await axios.get('https://mempool.space/testnet/api/blocks/tip/height', { timeout: 5000 });
+    return Number(response.data);
+}
+
+async function verifyBtcTransaction(txHash, expectedVout, expectedBtcAddress, expectedAmountSats, requiredConfirmations = BTC_REQUIRED_CONFIRMATIONS) {
     try {
         const url = `https://mempool.space/testnet/api/tx/${txHash}`;
         const response = await axios.get(url);
         const tx = response.data;
 
-        // En az 1 onay şart
-        if (!tx.status || !tx.status.confirmed) {
-            console.warn(`[VERIFY] TX ${txHash}: Yeterli onay yok (confirmed: ${tx.status?.confirmed})`);
+        const tipHeight = await getMempoolTipHeight();
+        const confirmations = confirmationsFromStatus(tx.status, tipHeight);
+        if (confirmations < requiredConfirmations) {
+            console.warn(`[VERIFY] TX ${txHash}: Yeterli onay yok (${confirmations}/${requiredConfirmations})`);
             return false;
         }
 
         // İlgili output gerçekten o adreste o miktarda mı?
-        const matchingOutput = tx.vout.find(out =>
-            out.scriptpubkey_address === expectedBtcAddress &&
-            out.value === expectedAmountSats
-        );
+        const matchingOutput = tx.vout?.[expectedVout];
 
-        if (!matchingOutput) {
-            console.warn(`[VERIFY] TX ${txHash}: Beklenen output bulunamadı. Adres: ${expectedBtcAddress}, Miktar: ${expectedAmountSats}`);
+        if (
+            !matchingOutput ||
+            matchingOutput.scriptpubkey_address !== expectedBtcAddress ||
+            matchingOutput.value !== expectedAmountSats
+        ) {
+            console.warn(`[VERIFY] TX ${txHash}:${expectedVout}: Beklenen output bulunamadı. Adres: ${expectedBtcAddress}, Miktar: ${expectedAmountSats}`);
             return false;
         }
 
-        console.log(`✅ [VERIFY] TX ${txHash} blockchain'den doğrulandı.`);
+        console.log(`✅ [VERIFY] TX ${txHash}:${expectedVout} blockchain'den ${confirmations} onayla doğrulandı.`);
         return true;
     } catch (err) {
         console.error(`[VERIFY HATA] TX ${txHash} doğrulanamadı:`, err.message);
@@ -545,16 +944,19 @@ function deriveMultiSigAddress() {
         catch { throw new Error(`Geçersiz WIF Anahtarı: ${wif}`); }
     };
 
-    validateWIF(KEY_1_WIF);
-    validateWIF(KEY_2_WIF);
-    validateWIF(KEY_3_WIF);
+    const btcWifs = [KEY_1_WIF, KEY_2_WIF, KEY_3_WIF, KEY_4_WIF, KEY_5_WIF].filter(Boolean);
+    if (!Number.isInteger(BTC_MULTISIG_THRESHOLD) || BTC_MULTISIG_THRESHOLD < 1) {
+        throw new Error(`Geçersiz BTC_MULTISIG_THRESHOLD: ${BTC_MULTISIG_THRESHOLD}`);
+    }
+    if (BTC_MULTISIG_THRESHOLD > btcWifs.length) {
+        throw new Error(`BTC_MULTISIG_THRESHOLD ${BTC_MULTISIG_THRESHOLD}, key sayısından büyük: ${btcWifs.length}`);
+    }
 
-    const keyPair1 = ECPair.fromWIF(KEY_1_WIF, bitcoin.networks.testnet);
-    const keyPair2 = ECPair.fromWIF(KEY_2_WIF, bitcoin.networks.testnet);
-    const keyPair3 = ECPair.fromWIF(KEY_3_WIF, bitcoin.networks.testnet);
+    btcWifs.forEach(validateWIF);
+    const keyPairs = btcWifs.map(wif => ECPair.fromWIF(wif, bitcoin.networks.testnet));
 
-    const pubkeys = [keyPair1.publicKey, keyPair2.publicKey, keyPair3.publicKey].sort((a, b) => a.compare(b));
-    const p2ms  = bitcoin.payments.p2ms({ m: 2, pubkeys, network: bitcoin.networks.testnet });
+    const pubkeys = keyPairs.map(k => k.publicKey).sort((a, b) => a.compare(b));
+    const p2ms  = bitcoin.payments.p2ms({ m: BTC_MULTISIG_THRESHOLD, pubkeys, network: bitcoin.networks.testnet });
     const p2wsh = bitcoin.payments.p2wsh({ redeem: p2ms, network: bitcoin.networks.testnet });
     const p2sh  = bitcoin.payments.p2sh({ redeem: p2wsh, network: bitcoin.networks.testnet });
 
@@ -565,6 +967,7 @@ function deriveMultiSigAddress() {
 
     console.log(`\n===================================================================`);
     console.log(`🔐 MULTI-SIG KASA  : ${multiSigAddress}`);
+    console.log(`₿  BTC CUSTODY     : ${BTC_MULTISIG_THRESHOLD}-of-${btcWifs.length}`);
     console.log(`🔑 RELAYER SAYISI  : ${relayerWallets.length} (threshold: ${SIGNER_THRESHOLD})`);
     relayerWallets.forEach((w, i) =>
         console.log(`   Relayer #${i + 1}      : ${w.address}`)
@@ -575,16 +978,14 @@ function deriveMultiSigAddress() {
 // =================================================================================
 // BTC DEPOSIT ADRESİ TÜRETİMİ
 // =================================================================================
-function getDeterministicBitcoinAddress(ethAddress) {
-    const seed  = crypto.createHash('sha256').update(ethAddress).digest();
-    const root  = bip32.fromSeed(seed, bitcoin.networks.testnet);
-    const child = root.derivePath("m/49'/1'/0'/0/0");
-    const keyPair = ECPair.fromPrivateKey(child.privateKey, { compressed: true, network: bitcoin.networks.testnet });
-    const { address } = bitcoin.payments.p2sh({
-        redeem: bitcoin.payments.p2wpkh({ pubkey: keyPair.publicKey, network: bitcoin.networks.testnet }),
-        network: bitcoin.networks.testnet,
+function getDepositAddressForIndex(index) {
+    return deriveDepositAddress({
+        xpub: BTC_DEPOSIT_XPUB,
+        index,
+        networkName: BTC_NETWORK,
+        path: BTC_DEPOSIT_DERIVATION,
+        addressType: BTC_DEPOSIT_ADDRESS_TYPE,
     });
-    return address;
 }
 
 // =================================================================================
@@ -595,6 +996,9 @@ async function registerWebhook(btcAddress) {
         console.error("❌ NGROK_PUBLIC_URL tanımlı değil. Webhook kaydı atlandı.");
         return;
     }
+    const callbackUrl = WEBHOOK_SECRET
+        ? `${NGROK_PUBLIC_URL}/webhook?secret=${encodeURIComponent(WEBHOOK_SECRET)}`
+        : `${NGROK_PUBLIC_URL}/webhook`;
 
     // Mevcut webhook'ları kontrol et — zaten kayıtlıysa tekrar kayıt yapma
     try {
@@ -604,7 +1008,7 @@ async function registerWebhook(btcAddress) {
         const hooks = existing.data || [];
         const alreadyRegistered = hooks.some(h =>
             h.address === btcAddress &&
-            h.url === `${NGROK_PUBLIC_URL}/webhook` &&
+            h.url === callbackUrl &&
             h.callback_errors === 0
         );
         if (alreadyRegistered) {
@@ -618,7 +1022,7 @@ async function registerWebhook(btcAddress) {
     const hookData = {
         event: "tx-confirmation",
         address: btcAddress,
-        url: `${NGROK_PUBLIC_URL}/webhook`,
+        url: callbackUrl,
         confirmations: 1
     };
     try {
@@ -646,16 +1050,16 @@ app.post('/login', loginLimiter, async (req, res) => {
     const existingUser = await dbGetUser(metamaskAddress);
 
     if (existingUser) {
-        registerWebhook(existingUser.btc_address);
-        trackAddressOnWS(existingUser.btc_address);
-        return res.json({ btcAddress: existingUser.btc_address });
+        const activeUser = await dbEnsureUserDepositAddress(existingUser);
+        registerWebhook(activeUser.btc_address);
+        trackAddressOnWS(activeUser.btc_address);
+        return res.json({ btcAddress: activeUser.btc_address });
     }
 
-    const btcAddress = getDeterministicBitcoinAddress(metamaskAddress);
-    await dbCreateUser(metamaskAddress, btcAddress);
-    registerWebhook(btcAddress);
-    trackAddressOnWS(btcAddress);
-    res.json({ btcAddress });
+    const created = await dbCreateUser(metamaskAddress);
+    registerWebhook(created.btc_address);
+    trackAddressOnWS(created.btc_address);
+    res.json({ btcAddress: created.btc_address });
 });
 
 // =================================================================================
@@ -679,6 +1083,7 @@ app.get('/deposit-status/:ethAddress', statusLimiter, async (req, res) => {
         txid: lastMintedRow.txid,
         btcAmount: lastMintedRow.btc_amount,
         ethTxHash: lastMintedRow.eth_tx_hash,
+        state: lastMintedRow.state || 'completed',
         timestamp: lastMintedRow.created_at,
     } : null;
 
@@ -722,12 +1127,12 @@ app.get('/deposit-status/:ethAddress', statusLimiter, async (req, res) => {
         }
     } catch { /* mempool.space erişilemez, sadece DB'den dön */ }
 
-    // 3. Son mint varsa ve 2 saatten yeniyse → complete göster, yoksa waiting
+    // 3. Son mint ledger kaydı varsa ve 2 saatten yeniyse durumunu göster, yoksa waiting
     if (!currentTx && lastMinted) {
         const ageMs = Date.now() - new Date(lastMinted.timestamp).getTime();
         if (ageMs < 2 * 60 * 60 * 1000) { // 2 saat içindeyse
-            status = 'complete';
-            currentTx = { txid: lastMinted.txid, amount: lastMinted.btcAmount, ethTxHash: lastMinted.ethTxHash };
+            status = lastMinted.state === 'completed' ? 'complete' : 'processing';
+            currentTx = { txid: lastMinted.txid, amount: lastMinted.btcAmount, ethTxHash: lastMinted.ethTxHash, state: lastMinted.state };
         }
         // 2 saatten eskiyse status 'waiting' kalır — yeni deposit bekleniyor
     }
@@ -776,8 +1181,12 @@ async function sendBtcFromMultiSig(btcAddress, amountInSatoshi) {
         psbt.addOutput({ address: btcAddress, value: amountInSatoshi });
         if (change > 500) psbt.addOutput({ address: multiSigAddress, value: change });
 
-        psbt.signAllInputs(ECPair.fromWIF(KEY_1_WIF, bitcoin.networks.testnet));
-        psbt.signAllInputs(ECPair.fromWIF(KEY_2_WIF, bitcoin.networks.testnet));
+        const signingWifs = [KEY_1_WIF, KEY_2_WIF, KEY_3_WIF, KEY_4_WIF, KEY_5_WIF]
+            .filter(Boolean)
+            .slice(0, BTC_MULTISIG_THRESHOLD);
+        for (const wif of signingWifs) {
+            psbt.signAllInputs(ECPair.fromWIF(wif, bitcoin.networks.testnet));
+        }
         psbt.finalizeAllInputs();
 
         const txHex = psbt.extractTransaction().toHex();
@@ -785,20 +1194,147 @@ async function sendBtcFromMultiSig(btcAddress, amountInSatoshi) {
             `${BTC_API_URL}/txs/push${BLOCKCYPHER_TOKEN ? `?token=${BLOCKCYPHER_TOKEN}` : ''}`,
             { tx: txHex }
         );
-        console.log(`✅ [BTC TX YAYINLANDI] TXID: ${broadcastResponse.data.tx.hash}`);
-        return true;
+        const btcTxHash = broadcastResponse.data.tx.hash;
+        console.log(`✅ [BTC TX YAYINLANDI] TXID: ${btcTxHash}`);
+        return btcTxHash;
     } catch (error) {
         console.error("[BTC Gönderim Hatası]", error.response?.data || error.message);
-        return false;
+        return null;
     }
 }
 
 // =================================================================================
 // MINT YÜRÜTÜCÜ
 // =================================================================================
-async function executeMint(hash, metamaskAddress, amountInSatoshi, isRetry = false) {
+function mintJobKey(txid, vout = 0) {
+    return `${txid}:${Number(vout || 0)}`;
+}
+
+function normalizeMintError(error) {
+    return error?.revert?.args?.[0] || error?.reason || error?.message || String(error);
+}
+
+async function recordMintFailure(job, error) {
+    const errorMessage = normalizeMintError(error);
+    console.error(`[${job.source || 'MINT'} HATA] TXID: ${job.txid}:${job.vout}`, errorMessage);
+    const existingFailed = await dbGetFailedTx(job.txid);
+    if (!existingFailed) {
+        await dbAddFailedTx({
+            txid: job.txid,
+            vout: job.vout,
+            depositAddress: job.depositAddress,
+            depositId: job.depositId,
+            ethAddress: job.ethAddress,
+            btcAmount: job.btcAmount,
+            error: errorMessage,
+        });
+    }
+}
+
+async function runMintJob(job) {
+    const alreadyProcessed = await dbGetProcessedDeposit({
+        txid: job.txid,
+        vout: job.vout,
+        depositId: job.depositId,
+    });
+    if ((alreadyProcessed?.state || null) === 'completed') {
+        console.log(`[MINT QUEUE] Zaten tamamlanmış, atlanıyor: ${mintJobKey(job.txid, job.vout)}`);
+        return getLedgerEthTxHash(alreadyProcessed);
+    }
+
+    try {
+        return await executeMint(
+            job.txid,
+            job.vout,
+            job.depositAddress,
+            job.ethAddress,
+            job.btcAmount,
+            Boolean(job.isRetry),
+        );
+    } catch (error) {
+        if (normalizeMintError(error) !== 'Dust Limiti Altında') {
+            await recordMintFailure(job, error);
+        }
+        throw error;
+    }
+}
+
+function pumpMintQueue() {
+    while (mintActiveCount < MINT_WORKER_CONCURRENCY && mintQueue.length > 0) {
+        const job = mintQueue.shift();
+        const key = mintJobKey(job.txid, job.vout);
+        mintActiveCount++;
+        inFlight.add(key);
+
+        runMintJob(job)
+            .then((txHash) => job.resolve(txHash))
+            .catch((error) => job.reject(error))
+            .finally(() => {
+                mintActiveCount--;
+                inFlight.delete(key);
+                mintQueued.delete(key);
+                setImmediate(pumpMintQueue);
+            });
+    }
+}
+
+function enqueueMintJob(job) {
+    const normalizedJob = {
+        ...job,
+        txid: String(job.txid),
+        vout: Number(job.vout || 0),
+    };
+    const key = mintJobKey(normalizedJob.txid, normalizedJob.vout);
+    if (mintQueued.has(key)) {
+        console.log(`[MINT QUEUE] Zaten kuyrukta/aktif: ${key}`);
+        return mintQueued.get(key).promise;
+    }
+
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    const queuedJob = { ...normalizedJob, resolve, reject };
+    mintQueued.set(key, { promise, job: queuedJob });
+    mintQueue.push(queuedJob);
+    console.log(`[MINT QUEUE] Eklendi: ${key} (${normalizedJob.source || 'unknown'}) | bekleyen=${mintQueue.length} aktif=${mintActiveCount}`);
+    setImmediate(pumpMintQueue);
+    return promise;
+}
+
+function scheduleConfirmationPoll(txHash, delayMs = 90_000, attempt = 1) {
+    if (confirmationPolls.has(txHash)) return;
+    confirmationPolls.add(txHash);
+    setTimeout(() => pollConfirmation(txHash, attempt), delayMs);
+}
+
+function getLedgerEthTxHash(row) {
+    return row?.eth_tx_hash || row?.ethTxHash || null;
+}
+
+async function followExistingMintTx(hash, vout, ethTxHash) {
+    const receipt = await provider.getTransactionReceipt(ethTxHash);
+    if (!receipt) {
+        console.warn(`[MINT PENDING] EVM tx hâlâ pending; yeniden mint gönderilmiyor: ${hash}:${vout} | ${ethTxHash}`);
+        return ethTxHash;
+    }
+    if (receipt.status === 1) {
+        await dbMarkMintCompleted({ txid: hash, vout, ethTxHash: receipt.hash });
+        console.log(`[MINT CONFIRMED] Önceden gönderilmiş EVM tx tamamlandı: ${hash}:${vout} | ${receipt.hash}`);
+        return receipt.hash;
+    }
+
+    await dbMarkMintFailed({ txid: hash, vout, error: `EVM mint tx reverted: ${ethTxHash}` });
+    throw new Error(`EVM mint tx reverted: ${ethTxHash}`);
+}
+
+async function executeMint(hash, vout, depositAddress, metamaskAddress, amountInSatoshi, isRetry = false) {
     if (mintPaused) throw new Error('MINT_PAUSED: Sistem bakımda. Lütfen daha sonra tekrar deneyin.');
     if (hash.length !== 64) throw new Error('Geçersiz TXID formatı.');
+    if (!Number.isInteger(vout) || vout < 0) throw new Error('Geçersiz vout.');
+    if (!depositAddress) throw new Error('Geçersiz deposit adresi.');
     if (amountInSatoshi < DUST_LIMIT_SATS) throw new Error('Dust Limiti Altında');
 
     // ── Rate limiting: sadece tek tx limiti ──────────────────────
@@ -807,49 +1343,116 @@ async function executeMint(hash, metamaskAddress, amountInSatoshi, isRetry = fal
     }
     // ──────────────────────────────────────────────────────────────
 
-    const amountToMint    = toBigInt(amountInSatoshi);
-    const depositIdBytes32 = '0x' + hash;
+    const amountToMint = satoshisToOxoBtcUnits(amountInSatoshi);
+    const depositIdBytes32 = computeDepositId(hash, vout, depositAddress, amountToMint);
 
-    console.log(`🔥 [DEPOSIT] TXID: ${hash} (Retry: ${isRetry})`);
-
-    const digest      = await bridgeContract.computeDigest(metamaskAddress, amountToMint, depositIdBytes32);
-    const digestBytes = arrayify(digest);
-
-    // Tüm relayer walletlarıyla imzala
-    const signatures = await Promise.all(
-        relayerWallets.map(wallet => wallet.signMessage(digestBytes))
-    );
-
-    // Doğrulama: en az signerThreshold imza geçerli olmalı
-    const validSigs = signatures.filter((sig, i) => {
-        const recovered = recoverAddress(hashMessage(digestBytes), sig);
-        return recovered.toLowerCase() === relayerWallets[i].address.toLowerCase();
-    });
-    if (validSigs.length < SIGNER_THRESHOLD) {
-        throw new Error(`Multisig imza hatası: ${validSigs.length}/${SIGNER_THRESHOLD} geçerli imza`);
+    const existingDeposit = await dbGetProcessedDeposit({ txid: hash, vout, depositId: depositIdBytes32 });
+    if (existingDeposit) {
+        const existingEthTxHash = getLedgerEthTxHash(existingDeposit);
+        if ((existingDeposit.state || 'completed') === 'completed') {
+            console.log(`[MINT SKIP] Deposit zaten işlendi: ${hash}:${vout} (${depositIdBytes32})`);
+            return existingEthTxHash;
+        }
+        if (existingEthTxHash) {
+            return await followExistingMintTx(hash, vout, existingEthTxHash);
+        }
     }
 
-    // Miktar büyükse 'fast', küçükse 'normal' gas
-    const gasPriority = amountInSatoshi >= 10_000_000 ? 'fast' : 'normal';
-    const [gasParams, gasLimit] = await Promise.all([
-        getOptimalGas(gasPriority),
-        estimateGasWithBuffer(bridgeContract, 'mintAndTransfer',
-            [metamaskAddress, amountToMint, depositIdBytes32, signatures]),
-    ]);
-
-    const txOpts = { ...gasParams, ...(gasLimit ? { gasLimit } : {}) };
-    const tx      = await bridgeContract.mintAndTransfer(metamaskAddress, amountToMint, depositIdBytes32, signatures, txOpts);
-    const receipt = await tx.wait();
-
-    await dbAddProcessedTx({
+    await dbUpsertMintProcessing({
         txid: hash,
+        vout,
+        depositAddress,
+        depositId: depositIdBytes32,
         ethAddress: metamaskAddress,
         btcAmount: amountInSatoshi,
-        ethTxHash: receipt.hash,
     });
 
-    console.log(`✅ [MINT OK] TX: ${receipt.hash}`);
-    return receipt.hash;
+    console.log(`🔥 [DEPOSIT] TXID: ${hash}:${vout} | depositId: ${depositIdBytes32} (Retry: ${isRetry})`);
+
+    try {
+        const digest      = await bridgeContract.computeDigest(metamaskAddress, amountToMint, depositIdBytes32);
+        const digestBytes = arrayify(digest);
+
+        // Tüm relayer walletlarıyla imzala
+        const signatures = await Promise.all(
+            relayerWallets.map(wallet => wallet.signMessage(digestBytes))
+        );
+
+        // Doğrulama: en az signerThreshold imza geçerli olmalı
+        const validSigs = signatures.filter((sig, i) => {
+            const recovered = recoverAddress(hashMessage(digestBytes), sig);
+            return recovered.toLowerCase() === relayerWallets[i].address.toLowerCase();
+        });
+        if (validSigs.length < SIGNER_THRESHOLD) {
+            throw new Error(`Multisig imza hatası: ${validSigs.length}/${SIGNER_THRESHOLD} geçerli imza`);
+        }
+
+        // Miktar büyükse 'fast', küçükse 'normal' gas
+        const gasPriority = amountInSatoshi >= 10_000_000 ? 'fast' : 'normal';
+        const [gasParams, gasLimit] = await Promise.all([
+            getOptimalGas(gasPriority),
+            estimateGasWithBuffer(bridgeContract, 'mintAndTransfer',
+                [metamaskAddress, amountToMint, depositIdBytes32, signatures]),
+        ]);
+
+        const txOpts = { ...gasParams, ...(gasLimit ? { gasLimit } : {}) };
+        const tx      = await bridgeContract.mintAndTransfer(metamaskAddress, amountToMint, depositIdBytes32, signatures, txOpts);
+        await dbMarkMintEthSent({ txid: hash, vout, ethTxHash: tx.hash });
+        const receipt = await tx.wait();
+
+        await dbAddProcessedTx({
+            txid: hash,
+            vout,
+            depositAddress,
+            depositId: depositIdBytes32,
+            state: 'completed',
+            ethAddress: metamaskAddress,
+            btcAmount: amountInSatoshi,
+            ethTxHash: receipt.hash,
+        });
+
+        console.log(`✅ [MINT OK] TX: ${receipt.hash}`);
+        return receipt.hash;
+    } catch (error) {
+        await dbMarkMintFailed({ txid: hash, vout, error: error?.revert?.args?.[0] || error?.reason || error.message });
+        throw error;
+    }
+}
+
+function getOutputAddresses(output) {
+    const addresses = [];
+    if (Array.isArray(output?.addresses)) addresses.push(...output.addresses);
+    if (output?.address) addresses.push(output.address);
+    if (output?.scriptpubkey_address) addresses.push(output.scriptpubkey_address);
+    return [...new Set(addresses.filter(Boolean))];
+}
+
+async function findRegisteredDepositOutput(outputs, preferredAddress) {
+    if (!Array.isArray(outputs)) return null;
+
+    for (const [index, out] of outputs.entries()) {
+        const addresses = getOutputAddresses(out);
+        if (preferredAddress && !addresses.includes(preferredAddress)) continue;
+        for (const address of addresses) {
+            const user = await dbGetUserByBtc(address);
+            if (user) {
+                return { out, index, btcAddress: address, user };
+            }
+        }
+    }
+
+    if (preferredAddress) return null;
+
+    for (const [index, out] of outputs.entries()) {
+        for (const address of getOutputAddresses(out)) {
+            const user = await dbGetUserByBtc(address);
+            if (user) {
+                return { out, index, btcAddress: address, user };
+            }
+        }
+    }
+
+    return null;
 }
 
 // =================================================================================
@@ -871,40 +1474,34 @@ app.post('/webhook', webhookLimiter, async (req, res) => {
         return res.status(400).send('Geçersiz JSON.');
     }
 
-    const { hash, confirmations, outputs } = body;
+    const { hash, confirmations, outputs, address: webhookAddress } = body;
 
-    // ── Tiered confirmation: küçük tx hızlı, büyük tx güvenli ──
     const txAmount = outputs?.reduce((s, o) => s + (o.value || 0), 0) || 0;
-    const requiredConfs = txAmount < 10_000_000  ? 1  // <0.1 BTC → 1 conf (~10 dk)
-                        : txAmount < 100_000_000 ? 3  // <1 BTC  → 3 conf (~30 dk)
-                        :                          6; // ≥1 BTC  → 6 conf (~60 dk)
+    const requiredConfs = BTC_REQUIRED_CONFIRMATIONS;
     if (!hash || confirmations < requiredConfs) {
         console.log(`[CONF] TX ${hash}: ${confirmations}/${requiredConfs} onay (${txAmount} sat)`);
         return res.status(200).send('Onay bekleniyor.');
     }
 
-    if (inFlight.has(hash)) {
-        console.log(`[IN-FLIGHT] TXID ${hash} işleniyor.`);
-        return res.status(200).send('İşlem kuyrukta.');
-    }
-
-    inFlight.add(hash);
-    let metamaskAddress, amountInSatoshi;
+    let metamaskAddress, amountInSatoshi, depositVout, btcAddress;
 
     try {
-        const alreadyProcessed = await dbGetProcessedTx(hash);
-        if (alreadyProcessed) {
-            console.log(`[TEKRAR] TXID ${hash} zaten işlenmiş.`);
-            return res.status(200).send('Zaten işlendi.');
-        }
-
-        const depositOutput = outputs?.find(out => out.addresses?.length > 0);
-        const btcAddress    = depositOutput?.addresses[0];
-        amountInSatoshi     = depositOutput?.value;
+        const depositEntry = await findRegisteredDepositOutput(outputs, webhookAddress);
+        const depositOutput = depositEntry?.out;
+        depositVout = depositEntry?.index;
+        btcAddress = depositEntry?.btcAddress;
+        amountInSatoshi = depositOutput?.value;
 
         if (!btcAddress || !amountInSatoshi) return res.status(400).send('Geçersiz webhook çıktısı.');
 
-        const user = await dbGetUserByBtc(btcAddress);
+        const depositId = computeDepositId(hash, depositVout, btcAddress, amountInSatoshi);
+        const alreadyProcessed = await dbGetProcessedDeposit({ txid: hash, vout: depositVout, depositId });
+        if ((alreadyProcessed?.state || null) === 'completed') {
+            console.log(`[TEKRAR] Deposit ${hash}:${depositVout} zaten işlenmiş.`);
+            return res.status(200).send('Zaten işlendi.');
+        }
+
+        const user = depositEntry.user;
         if (!user) return res.status(400).send('Kayıtsız adres.');
 
         metamaskAddress = user.eth_address;
@@ -913,14 +1510,23 @@ app.post('/webhook', webhookLimiter, async (req, res) => {
         // TEST_MODE=true ise doğrulamayı atla (sadece local test için)
         const isValid = process.env.TEST_MODE === 'true'
             ? true
-            : await verifyBtcTransaction(hash, btcAddress, amountInSatoshi);
+            : await verifyBtcTransaction(hash, depositVout, btcAddress, amountInSatoshi);
         if (!isValid) {
             console.error(`[WEBHOOK] TX ${hash} blockchain doğrulamasından geçemedi. Reddedildi.`);
             return res.status(400).send('TX doğrulaması başarısız.');
         }
 
-        await executeMint(hash, metamaskAddress, amountInSatoshi, false);
-        res.status(200).send('OK');
+        enqueueMintJob({
+            txid: hash,
+            vout: depositVout,
+            depositAddress: btcAddress,
+            depositId,
+            ethAddress: metamaskAddress,
+            btcAmount: amountInSatoshi,
+            isRetry: false,
+            source: 'WEBHOOK',
+        }).catch(() => {});
+        res.status(200).send('İşlem kuyruğa alındı.');
 
     } catch (error) {
         const errorMessage = error?.revert?.args[0] || error?.reason || error.message;
@@ -933,16 +1539,20 @@ app.post('/webhook', webhookLimiter, async (req, res) => {
 
         const existingFailed = await dbGetFailedTx(hash);
         if (!existingFailed) {
+            const depositId = (depositVout !== undefined && btcAddress && amountInSatoshi)
+                ? computeDepositId(hash, depositVout, btcAddress, amountInSatoshi)
+                : null;
             await dbAddFailedTx({
                 txid: hash,
+                vout: depositVout || 0,
+                depositAddress: btcAddress,
+                depositId,
                 ethAddress: metamaskAddress || "Bilinmiyor",
                 btcAmount: amountInSatoshi || 0,
                 error: errorMessage,
             });
         }
         res.status(500).send('Internal Server Error');
-    } finally {
-        inFlight.delete(hash);
     }
 });
 
@@ -951,13 +1561,13 @@ app.post('/webhook', webhookLimiter, async (req, res) => {
 // =================================================================================
 
 const STATS_ADDRESSES = {
-    oxoBTC:       '0xA6fB891D117ce6C03880168bADE140067ED44D78',
-    oxo:          '0xca0cd5448fabdfdc33f0795c871901c5e2bb60a8',
-    staking:      '0x54e8f0348EB1E531f72d94E89FF877bA6B9b460A',
-    treasury:     '0xdCC5Eef80df9cF48F4504D476BB4701B17e7E361',
-    factory:      '0xe969090d30f76e8b7969db2113d7572b5944e842',
-    weth:         '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14',
-    ethUsdOracle: '0x694AA1769357215DE4FAC081bf1f309aDC325306', // Chainlink ETH/USD Sepolia
+    oxoBTC:       process.env.OXOBTC_TOKEN_ADDRESS || process.env.OXOBTC_ADDRESS || DEPLOYMENT_CONTRACTS.oxoBTC,
+    oxo:          process.env.OXO_ADDRESS || DEPLOYMENT_CONTRACTS.oxo,
+    staking:      process.env.STAKING_CONTRACT_ADDRESS || process.env.STAKING_ADDRESS || DEPLOYMENT_CONTRACTS.staking,
+    treasury:     process.env.TREASURY_CONTRACT_ADDRESS || process.env.TREASURY_ADDRESS || DEPLOYMENT_CONTRACTS.treasury,
+    factory:      process.env.OXO_SWAP_FACTORY_ADDRESS || process.env.FACTORY_ADDRESS || DEPLOYMENT_CONTRACTS.factory,
+    weth:         process.env.WETH_ADDRESS || DEPLOYMENT_CONTRACTS.weth,
+    ethUsdOracle: process.env.ETH_USD_ORACLE || DEPLOYMENT_CONTRACTS.ethUsdOracle, // Chainlink ETH/USD Sepolia
 };
 
 const STATS_ABI = [
@@ -1061,15 +1671,31 @@ app.post('/retryFailed', retryLimiter, adminAuth, async (req, res) => {
     const remainingFailed = [];
 
     for (const tx of transactionsToRetry) {
-        const alreadyProcessed = await dbGetProcessedTx(tx.txid);
-        if (alreadyProcessed) {
-            console.log(`[RETRY SKIP] ${tx.txid}: Zaten başarılı.`);
+        if (!tx.depositAddress) {
+            console.warn(`[RETRY SKIP] ${tx.txid}: depositAddress/vout eksik; güvenli retry yapılamaz.`);
+            await dbMarkRetried(tx.txid);
+            failCount++;
+            continue;
+        }
+        const depositId = tx.depositId || computeDepositId(tx.txid, tx.vout || 0, tx.depositAddress, tx.btcAmount);
+        const alreadyProcessed = await dbGetProcessedDeposit({ txid: tx.txid, vout: tx.vout || 0, depositId });
+        if ((alreadyProcessed?.state || null) === 'completed') {
+            console.log(`[RETRY SKIP] ${tx.txid}:${tx.vout || 0}: Zaten başarılı.`);
             await dbMarkRetried(tx.txid);
             successCount++;
             continue;
         }
         try {
-            await executeMint(tx.txid, tx.ethAddress, tx.btcAmount, true);
+            await enqueueMintJob({
+                txid: tx.txid,
+                vout: tx.vout || 0,
+                depositAddress: tx.depositAddress,
+                depositId,
+                ethAddress: tx.ethAddress,
+                btcAmount: tx.btcAmount,
+                isRetry: true,
+                source: 'RETRY',
+            });
             await dbMarkRetried(tx.txid);
             successCount++;
         } catch (error) {
@@ -1165,8 +1791,32 @@ const DISPOSABLE_DOMAINS = new Set([
 ]);
 
 // POST /api/waitlist — email ile kayıt (Supabase)
+async function verifyTurnstileToken(secret, token, ip) {
+    if (!token || typeof token !== 'string') return false;
+    try {
+        const body = new URLSearchParams();
+        body.set('secret', secret);
+        body.set('response', token);
+        if (ip) body.set('remoteip', ip);
+
+        const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+            method: 'POST',
+            body,
+        });
+        const data = await response.json();
+        return data.success === true;
+    } catch (e) {
+        console.error('[Waitlist] Turnstile verification failed:', e.message);
+        return false;
+    }
+}
+
 app.post('/api/waitlist', waitlistLimiter, async (req, res) => {
     try {
+        if (!supabase) {
+            return res.status(503).json({ error: 'Waitlist service is not configured.' });
+        }
+
         const { email } = req.body;
 
         if (!email || typeof email !== 'string') {
@@ -1182,7 +1832,18 @@ app.post('/api/waitlist', waitlistLimiter, async (req, res) => {
             return res.status(400).json({ error: 'Geçici email adresleri kabul edilmiyor.' });
         }
 
-        // Duplicate kontrolü
+        // Optional bot verification before storing or revealing waitlist state.
+        const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
+        if (IS_PRODUCTION && !turnstileSecret) {
+            return res.status(503).json({ error: 'Waitlist verification is not configured.' });
+        }
+        if (turnstileSecret) {
+            const token = req.headers['x-turnstile-token'] || req.body?.turnstileToken;
+            const ok = await verifyTurnstileToken(turnstileSecret, token, req.ip);
+            if (!ok) return res.status(400).json({ error: 'Verification failed.' });
+        }
+
+        // Duplicate lookup
         const { data: existing } = await supabase
             .from('waitlist')
             .select('id')
@@ -1191,7 +1852,7 @@ app.post('/api/waitlist', waitlistLimiter, async (req, res) => {
 
         if (existing) {
             const { count } = await supabase.from('waitlist').select('*', { count: 'exact', head: true });
-            return res.status(409).json({ error: 'Bu email zaten kayıtlı.', position: count });
+            return res.json({ success: true, duplicate: true, position: count });
         }
 
         // Kaydet
@@ -1213,6 +1874,10 @@ app.post('/api/waitlist', waitlistLimiter, async (req, res) => {
 
 // GET /admin/waitlist — admin: tüm waitlist
 app.get('/admin/waitlist', adminAuth, async (req, res) => {
+    if (!supabase) {
+        return res.status(503).json({ error: 'Waitlist service is not configured.' });
+    }
+
     const { data, count, error } = await supabase
         .from('waitlist')
         .select('*', { count: 'exact' })
@@ -1438,7 +2103,41 @@ async function listenForFlashExitEvents() {
 // =================================================================================
 // REDEEM YÜRÜTÜCÜ — Listener ve Scanner'ın ortak mantığı (idempotent)
 // =================================================================================
+function getLedgerBtcTxHash(row) {
+    return row?.btc_tx_hash || row?.btcTxHash || null;
+}
+
+async function completeRedeemOnChain(redeemHash, amountSats, btcTxHash) {
+    try {
+        const info = await bridgeContract.getRedeemInfo(redeemHash);
+        if (info.state === 1n) {
+            const sentTx = await bridgeContract.markBtcSent(redeemHash, txidToBytes32(btcTxHash));
+            await sentTx.wait();
+            console.log(`₿ [REDEEM] markBtcSent OK — ${redeemHash} | BTC: ${btcTxHash}`);
+        }
+        const completeTx = await bridgeContract.markRedeemCompleted(
+            redeemHash,
+            BigInt(amountSats),
+            txidToBytes32(btcTxHash)
+        );
+        await completeTx.wait();
+        await dbMarkRedeemCompleted(redeemHash);
+        redeemMetrics.totalProcessed++;
+        redeemMetrics.lastSuccessfulAt = new Date().toISOString();
+        console.log(`✅ [REDEEM TAMAMLANDI] ${redeemHash} | BTC: ${btcTxHash} | toplam: ${redeemMetrics.totalProcessed}`);
+        return true;
+    } catch (completeErr) {
+        const message = completeErr?.revert?.args?.[0] || completeErr?.reason || completeErr.message;
+        await dbMarkRedeemFailed(redeemHash, 'btc_sent_completion_failed', message);
+        console.error(`🚨 [REDEEM KRİTİK] BTC gönderildi fakat markRedeemCompleted başarısız!`,
+            `hash: ${redeemHash}`, message);
+        redeemMetrics.totalFailed++;
+        return false;
+    }
+}
+
 async function executeRedeem(ethAddress, btcAddress, amountSats, redeemHash) {
+    // Durable redeem ledger prevents duplicate BTC sends after partial failures.
     // Çift execution koruması
     if (redeemInFlight.has(redeemHash)) {
         console.log(`[REDEEM] Zaten işleniyor, atlanıyor: ${redeemHash}`);
@@ -1453,7 +2152,18 @@ async function executeRedeem(ethAddress, btcAddress, amountSats, redeemHash) {
         }
 
         // Idempotent kontrol: on-chain state Pending (0) değilse atla
+        let ledger = await dbUpsertRedeemProcessing({ redeemHash, ethAddress, btcAddress, amountSats });
         const info = await bridgeContract.getRedeemInfo(redeemHash);
+        if (info.state === 1n || info.state === 2n) {
+            const existingBtcTxHash = getLedgerBtcTxHash(ledger);
+            if (existingBtcTxHash) {
+                console.warn(`[REDEEM] Redeem has BTC tx in ledger; retrying on-chain sent/completion: ${redeemHash} | BTC: ${existingBtcTxHash}`);
+                await completeRedeemOnChain(redeemHash, amountSats, existingBtcTxHash);
+                return;
+            }
+            console.warn(`[REDEEM] State=${info.state} but no BTC tx in ledger; BTC will not be resent. Manual review required: ${redeemHash}`);
+            return;
+        }
         if (info.state !== 0n) {
             console.log(`[REDEEM] State=${info.state} (Pending değil) — atlanıyor: ${redeemHash}`);
             return;
@@ -1465,27 +2175,40 @@ async function executeRedeem(ethAddress, btcAddress, amountSats, redeemHash) {
             await lockTx.wait();
             console.log(`🔒 [REDEEM] markProcessing OK — ${redeemHash}`);
         } catch (lockErr) {
+            await dbMarkRedeemFailed(redeemHash, 'mark_processing_failed', lockErr.reason || lockErr.message);
             console.warn(`⚠️  [REDEEM] markProcessing başarısız (${lockErr.reason || lockErr.message}) — ${redeemHash}`);
             redeemMetrics.totalFailed++;
             return;
         }
 
         // ── BTC gönder ────────────────────────────────────────────
-        const success = await sendBtcFromMultiSig(btcAddress, amountSats);
-        if (!success) {
+        const btcTxHash = await sendBtcFromMultiSig(btcAddress, amountSats);
+        if (!btcTxHash) {
+            await dbMarkRedeemFailed(redeemHash, 'btc_send_failed', 'BTC send failed');
             console.error(`❌ [REDEEM HATA] BTC gönderilemedi — ${redeemHash}`);
             redeemMetrics.totalFailed++;
             return;
         }
 
-        // ── Processing → Completed ────────────────────────────────
+        // ── Processing → BtcSent → Completed ─────────────────────
         try {
-            const completeTx = await bridgeContract.markRedeemCompleted(redeemHash, BigInt(amountSats));
+            ledger = await dbMarkRedeemBtcSent(redeemHash, btcTxHash);
+            const sentTx = await bridgeContract.markBtcSent(redeemHash, txidToBytes32(btcTxHash));
+            await sentTx.wait();
+            console.log(`₿ [REDEEM] markBtcSent OK — ${redeemHash} | BTC: ${btcTxHash}`);
+
+            const completeTx = await bridgeContract.markRedeemCompleted(
+                redeemHash,
+                BigInt(amountSats),
+                txidToBytes32(btcTxHash)
+            );
             await completeTx.wait();
+            await dbMarkRedeemCompleted(redeemHash);
             redeemMetrics.totalProcessed++;
             redeemMetrics.lastSuccessfulAt = new Date().toISOString();
-            console.log(`✅ [REDEEM TAMAMLANDI] ${redeemHash} | toplam: ${redeemMetrics.totalProcessed}`);
+            console.log(`✅ [REDEEM TAMAMLANDI] ${redeemHash} | BTC: ${btcTxHash} | toplam: ${redeemMetrics.totalProcessed}`);
         } catch (completeErr) {
+            await dbMarkRedeemFailed(redeemHash, 'btc_sent_completion_failed', completeErr?.revert?.args?.[0] || completeErr?.reason || completeErr.message);
             // BTC gönderildi ama on-chain işaretleme başarısız — kritik loglama
             console.error(`🚨 [REDEEM KRİTİK] BTC gönderildi fakat markRedeemCompleted başarısız!`,
                 `hash: ${redeemHash}`, completeErr.message);
@@ -1535,6 +2258,19 @@ async function scanPendingRedeems() {
 
             // Idempotent: on-chain state kontrol et
             const info = await bridgeContract.getRedeemInfo(redeemHash);
+            if (info.state === 1n || info.state === 2n) {
+                const startedAt = Number(info.processingStartedAt || 0n);
+                const ageMinutes = startedAt > 0 ? Math.floor((Date.now() - startedAt * 1000) / 60_000) : 0;
+                const ledger = await dbGetRedeemTx(redeemHash);
+                const existingBtcTxHash = getLedgerBtcTxHash(ledger);
+                if (existingBtcTxHash) {
+                    console.warn(`[WATCHDOG] Redeem has BTC tx in ledger; retrying sent/completion (${ageMinutes}dk) - ${redeemHash}`);
+                    await executeRedeem(ethAddress, btcAddress, amountSats, redeemHash);
+                    continue;
+                }
+                console.warn(`[WATCHDOG] State=${info.state} redeem tamamlanmamış (${ageMinutes}dk) — ${redeemHash}. BTC tx hash yoksa yeniden BTC göndermeden manuel inceleme gerekir.`);
+                continue;
+            }
             if (info.state !== 0n) continue; // Pending değil, atla
 
             pendingCount++;
@@ -1611,32 +2347,29 @@ function connectMempoolWS() {
             // Unconfirmed (mempool) tx → 90 sn sonra REST API ile confirmation kontrol et
             if (!tx.status || !tx.status.confirmed) {
                 const txHash = tx.txid;
-                if (!inFlight.has(txHash)) {
-                    setTimeout(() => pollConfirmation(txHash), 90_000);
-                    console.log(`[WS] Mempool TX algılandı: ${txHash} — 90s sonra confirmation kontrol edilecek`);
-                }
+                scheduleConfirmationPoll(txHash, 90_000);
+                console.log(`[WS] Mempool TX algılandı: ${txHash} — 90s sonra confirmation kontrol edilecek`);
                 continue;
             }
 
             const txHash = tx.txid;
 
-            if (inFlight.has(txHash)) continue;
-
-            const alreadyProcessed = await dbGetProcessedTx(txHash);
-            if (alreadyProcessed) continue;
-
             const allUsers = await dbGetAllUsers();
 
             let targetUser = null;
             let amountSats = 0;
+            let depositVout = -1;
+            let depositAddress = null;
 
-            for (const out of (tx.vout || [])) {
+            for (const [index, out] of (tx.vout || []).entries()) {
                 const addr = out.scriptpubkey_address;
                 if (!addr) continue;
                 const user = allUsers.find(u => (u.btcAddress || u.btc_address) === addr);
                 if (user) {
                     targetUser = user;
                     amountSats = out.value;
+                    depositVout = index;
+                    depositAddress = addr;
                     break;
                 }
             }
@@ -1644,10 +2377,27 @@ function connectMempoolWS() {
             if (!targetUser || amountSats < DUST_LIMIT_SATS) continue;
 
             const ethAddr = targetUser.metamaskAddress || targetUser.eth_address;
-            inFlight.add(txHash);
+            const depositId = computeDepositId(txHash, depositVout, depositAddress, amountSats);
+            const alreadyProcessed = await dbGetProcessedDeposit({ txid: txHash, vout: depositVout, depositId });
+            if ((alreadyProcessed?.state || null) === 'completed') continue;
+
             try {
-                console.log(`[WS] TX işleniyor: ${txHash} → ${ethAddr} (${amountSats} sats)`);
-                await executeMint(txHash, ethAddr, amountSats, false);
+                const isValid = await verifyBtcTransaction(txHash, depositVout, depositAddress, amountSats);
+                if (!isValid) {
+                    console.log(`[WS] TX ${txHash}:${depositVout} güvenli onay/reorg kontrolünden geçmedi, atlanıyor.`);
+                    continue;
+                }
+                console.log(`[WS] TX kuyruğa alınıyor: ${txHash}:${depositVout} → ${ethAddr} (${amountSats} sats)`);
+                enqueueMintJob({
+                    txid: txHash,
+                    vout: depositVout,
+                    depositAddress,
+                    depositId,
+                    ethAddress: ethAddr,
+                    btcAmount: amountSats,
+                    isRetry: false,
+                    source: 'WS',
+                }).catch(() => {});
             } catch (err) {
                 const errorMessage = err?.revert?.args[0] || err?.reason || err.message;
                 console.error(`[WS HATA] TXID: ${txHash}`, errorMessage);
@@ -1656,13 +2406,14 @@ function connectMempoolWS() {
                 if (!existingFailed) {
                     await dbAddFailedTx({
                         txid: txHash,
+                        vout: depositVout,
+                        depositAddress,
+                        depositId,
                         ethAddress: ethAddr,
                         btcAmount: amountSats,
                         error: errorMessage,
                     });
                 }
-            } finally {
-                inFlight.delete(txHash);
             }
         }
     });
@@ -1685,40 +2436,51 @@ function connectMempoolWS() {
 // POLL CONFIRMATION — WS'de görülen unconfirmed tx için REST API ile confirmation bekle
 // =================================================================================
 async function pollConfirmation(txHash, attempt = 1) {
+    confirmationPolls.delete(txHash);
     const MAX_ATTEMPTS = 20; // 20 × 90s = 30 dk maksimum bekleme
     if (attempt > MAX_ATTEMPTS) {
         console.log(`[POLL] ${txHash}: max deneme aşıldı, vazgeçildi.`);
         return;
     }
-    if (inFlight.has(txHash)) return;
-
-    const alreadyProcessed = await dbGetProcessedTx(txHash);
-    if (alreadyProcessed) return;
 
     try {
         const res = await axios.get(`https://mempool.space/testnet/api/tx/${txHash}`, { timeout: 6000 });
         const tx = res.data;
-        if (!tx.status?.confirmed) {
+        const tipHeight = await getMempoolTipHeight();
+        const confirmations = confirmationsFromStatus(tx.status, tipHeight);
+        if (confirmations < BTC_REQUIRED_CONFIRMATIONS) {
             // Henüz onaylanmadı, 90s sonra tekrar dene
-            setTimeout(() => pollConfirmation(txHash, attempt + 1), 90_000);
+            scheduleConfirmationPoll(txHash, 90_000, attempt + 1);
             return;
         }
         // Onaylandı — hangi kullanıcıya ait?
         const allUsers = await dbGetAllUsers();
-        let targetUser = null, amountSats = 0;
-        for (const out of (tx.vout || [])) {
+        let targetUser = null, amountSats = 0, depositVout = -1, depositAddress = null;
+        for (const [index, out] of (tx.vout || []).entries()) {
             const addr = out.scriptpubkey_address;
             if (!addr) continue;
             const user = allUsers.find(u => (u.btcAddress || u.btc_address) === addr);
-            if (user) { targetUser = user; amountSats = out.value; break; }
+            if (user) { targetUser = user; amountSats = out.value; depositVout = index; depositAddress = addr; break; }
         }
         if (!targetUser || amountSats < DUST_LIMIT_SATS) return;
 
         const ethAddr = targetUser.metamaskAddress || targetUser.eth_address;
-        inFlight.add(txHash);
+        const depositId = computeDepositId(txHash, depositVout, depositAddress, amountSats);
+        const alreadyProcessed = await dbGetProcessedDeposit({ txid: txHash, vout: depositVout, depositId });
+        if ((alreadyProcessed?.state || null) === 'completed') return;
+
         try {
-            console.log(`[POLL] TX onaylandı, mint ediliyor: ${txHash} → ${ethAddr} (${amountSats} sats)`);
-            await executeMint(txHash, ethAddr, amountSats, false);
+            console.log(`[POLL] TX onaylandı (${confirmations}), kuyruğa alınıyor: ${txHash}:${depositVout} → ${ethAddr} (${amountSats} sats)`);
+            enqueueMintJob({
+                txid: txHash,
+                vout: depositVout,
+                depositAddress,
+                depositId,
+                ethAddress: ethAddr,
+                btcAmount: amountSats,
+                isRetry: false,
+                source: 'POLL',
+            }).catch(() => {});
         } catch (err) {
             const errorMessage = err?.revert?.args[0] || err?.reason || err.message;
             console.error(`[POLL HATA] ${txHash}: ${errorMessage}`);
@@ -1726,17 +2488,18 @@ async function pollConfirmation(txHash, attempt = 1) {
             if (!existingFailed) {
                 await dbAddFailedTx({
                     txid: txHash,
+                    vout: depositVout,
+                    depositAddress,
+                    depositId,
                     ethAddress: ethAddr,
                     btcAmount: amountSats,
                     error: errorMessage,
                 });
             }
-        } finally {
-            inFlight.delete(txHash);
         }
     } catch (e) {
         // mempool.space erişilemez, tekrar dene
-        setTimeout(() => pollConfirmation(txHash, attempt + 1), 90_000);
+        scheduleConfirmationPoll(txHash, 90_000, attempt + 1);
     }
 }
 
@@ -1756,18 +2519,29 @@ async function scanMissedDeposits() {
                 `https://mempool.space/testnet/api/address/${btcAddress}/txs`,
                 { timeout: 5000 }
             );
+            const tipHeight = await getMempoolTipHeight();
             for (const tx of res.data.slice(0, 10)) {
-                if (!tx.status?.confirmed) continue;
-                const alreadyProcessed = await dbGetProcessedTx(tx.txid);
-                if (alreadyProcessed) continue;
-                if (inFlight.has(tx.txid)) continue;
-                const out = tx.vout.find(o => o.scriptpubkey_address === btcAddress);
+                const confirmations = confirmationsFromStatus(tx.status, tipHeight);
+                if (confirmations < BTC_REQUIRED_CONFIRMATIONS) continue;
+                const depositVout = (tx.vout || []).findIndex(o => o.scriptpubkey_address === btcAddress);
+                const out = depositVout >= 0 ? tx.vout[depositVout] : null;
                 if (!out || out.value < DUST_LIMIT_SATS) continue;
+                const depositId = computeDepositId(tx.txid, depositVout, btcAddress, out.value);
+                const alreadyProcessed = await dbGetProcessedDeposit({ txid: tx.txid, vout: depositVout, depositId });
+                if ((alreadyProcessed?.state || null) === 'completed') continue;
 
-                console.log(`[SCAN] Kaçırılmış TX bulundu: ${tx.txid} → ${ethAddress} (${out.value} sats)`);
-                inFlight.add(tx.txid);
+                console.log(`[SCAN] Kaçırılmış TX kuyruğa alınıyor: ${tx.txid}:${depositVout} → ${ethAddress} (${out.value} sats, ${confirmations} conf)`);
                 try {
-                    await executeMint(tx.txid, ethAddress, out.value, false);
+                    enqueueMintJob({
+                        txid: tx.txid,
+                        vout: depositVout,
+                        depositAddress: btcAddress,
+                        depositId,
+                        ethAddress,
+                        btcAmount: out.value,
+                        isRetry: false,
+                        source: 'SCAN',
+                    }).catch(() => {});
                 } catch (e) {
                     const msg = e?.revert?.args[0] || e?.reason || e.message;
                     console.error(`[SCAN HATA] ${tx.txid}: ${msg}`);
@@ -1775,13 +2549,14 @@ async function scanMissedDeposits() {
                     if (!existingFailed) {
                         await dbAddFailedTx({
                             txid: tx.txid,
+                            vout: depositVout,
+                            depositAddress: btcAddress,
+                            depositId,
                             ethAddress,
                             btcAmount: out.value,
                             error: msg,
                         });
                     }
-                } finally {
-                    inFlight.delete(tx.txid);
                 }
             }
         } catch { /* bu kullanıcı için mempool erişilemedi, geç */ }

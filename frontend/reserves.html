@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -28,6 +28,7 @@ body {
   font-family: 'Inter', sans-serif;
   line-height: 1.6;
   min-height: 100vh;
+  overflow-x: hidden;
 }
 
 /* ── NAV ── */
@@ -285,6 +286,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 100px 32px 80px; }
 }
 .state-pending    { background: rgba(234,179,8,.12); color: var(--yellow); border: 1px solid rgba(234,179,8,.25); }
 .state-processing { background: rgba(78,205,196,.1); color: var(--teal);   border: 1px solid rgba(78,205,196,.25); }
+.state-btcsent    { background: rgba(96,165,250,.12); color: #60a5fa;      border: 1px solid rgba(96,165,250,.25); }
 
 /* ── VERIFY SECTION ── */
 .verify-section {
@@ -336,12 +338,22 @@ footer {
 
 /* ── RESPONSIVE ── */
 @media (max-width: 720px) {
-  nav { padding: 0 20px; }
-  main { padding: 80px 16px 60px; }
-  .hero { flex-direction: column; }
-  .hero-right { align-items: flex-start; }
-  .cards-grid { grid-template-columns: 1fr 1fr; }
-  .addr-row { flex-direction: column; }
+  body { overflow-x: hidden; }
+  nav, main, footer { max-width: 390px; margin-left: 0; margin-right: 0; }
+  nav { padding: 0 16px; gap: 10px; justify-content: flex-start; min-width: 0; }
+  .nav-logo { min-width: 0; font-size: 12px; flex: 1 1 auto; overflow: hidden; white-space: nowrap; }
+  .nav-links { display: none; }
+  .nav-btn { position: fixed; right: max(16px, calc(100vw - 374px)); top: 16px; margin-left: 0; padding: 8px 10px; font-size: 10px; max-width: 108px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 0 auto; }
+  main { width: 100%; padding: 80px 16px 60px; overflow: hidden; }
+  main > .notice { width: 100%; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+  .hero { flex-direction: column; width: 100%; }
+  .hero-left, .hero-sub { max-width: 100%; overflow-wrap: anywhere; }
+  .hero-right { align-items: flex-start; width: 100%; }
+  .cards-grid { grid-template-columns: minmax(0, 1fr); }
+  .card, .gauge-section, .custody-section, .pending-section, .verify-section { padding: 22px 20px; }
+  .status-banner { align-items: flex-start; overflow-wrap: anywhere; }
+  .addr-row { flex-direction: column; align-items: flex-start; }
+  .addr-label { width: auto; }
   .addr-link { margin-left: 0; }
   footer { padding: 20px; flex-direction: column; align-items: flex-start; }
 }
@@ -354,32 +366,34 @@ footer {
 
 <!-- NAV -->
 <nav>
-  <a href="landing.html" class="nav-logo">
+  <a href="index.html" class="nav-logo">
     <div class="nav-logo-icon">O</div>
     OXO PROTOCOL
   </a>
   <ul class="nav-links">
-    <li><a href="index.html">App</a></li>
     <li><a href="whitepaper.html">Whitepaper</a></li>
-    <li><a href="reserves.html" class="active">Reserves</a></li>
     <li><a href="docs.html">Docs</a></li>
   </ul>
-  <a href="index.html" class="nav-btn">Launch App</a>
+  <a href="index.html#wl-email" class="nav-btn">Join Waitlist</a>
 </nav>
 
 <main>
+
+  <div class="notice" style="margin:0 0 24px;padding:14px 16px;border:1px solid rgba(72,218,200,.22);background:rgba(72,218,200,.07);border-radius:12px;color:var(--text);font-size:14px;line-height:1.5;">
+    Proof of Reserves dashboard will open with public testnet access.
+  </div>
 
   <!-- HERO -->
   <div class="hero">
     <div class="hero-left">
       <div class="hero-badge">
         <span class="live-dot"></span>
-        Live · Auto-refreshing
+        Pre-Public Testnet
       </div>
       <h1>Proof of <span>Reserves</span></h1>
       <p class="hero-sub">
-        Every oxoBTC token is 1:1 backed by real Bitcoin held in a 2-of-3 multisig custody address.
-        All data is sourced directly from the blockchain — no trust required.
+        oxoBTC is designed as a 1:1 BTC-backed ERC-20 representation, with Phase 1 reserves managed by a 3-of-5 multisig bridge custody model.
+        Reserve data is sourced from on-chain and Bitcoin-network views; users should account for the explicit bridge custody assumptions.
       </p>
     </div>
     <div class="hero-right">
@@ -503,8 +517,8 @@ footer {
 
     <div class="addr-row">
       <div class="addr-label">Bridge Contract</div>
-      <div class="addr-val">0xF89105BD4e016Dcc88bca896d43a4aD3C64c6083</div>
-      <a class="addr-link" href="https://sepolia.etherscan.io/address/0xF89105BD4e016Dcc88bca896d43a4aD3C64c6083" target="_blank" rel="noopener">
+      <div class="addr-val">0xc54cDfF5a750b39d31bfB31dC5bbc7d4B6659091</div>
+      <a class="addr-link" href="https://sepolia.etherscan.io/address/0xc54cDfF5a750b39d31bfB31dC5bbc7d4B6659091" target="_blank" rel="noopener">
         View on Etherscan
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
       </a>
@@ -573,9 +587,9 @@ footer {
         <div class="step-title">Verify Pending Redemptions</div>
         <div class="step-desc">
           Query <code>RedeemRequested</code> events on the Bridge contract and call <code>getRedeemInfo(redeemHash)</code>
-          for each. State <code>0 = Pending</code>, <code>1 = Processing</code>, <code>2 = Completed</code>, <code>3 = Cancelled</code>.
+          for each. State <code>0 = Pending</code>, <code>1 = Processing</code>, <code>2 = BtcSent</code>, <code>3 = Completed</code>, <code>4 = Cancelled</code>.
         </div>
-        <a class="step-link" href="https://sepolia.etherscan.io/address/0xF89105BD4e016Dcc88bca896d43a4aD3C64c6083#events" target="_blank" rel="noopener">
+        <a class="step-link" href="https://sepolia.etherscan.io/address/0xc54cDfF5a750b39d31bfB31dC5bbc7d4B6659091#events" target="_blank" rel="noopener">
           View Bridge Events on Etherscan
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
         </a>
@@ -587,12 +601,12 @@ footer {
 
 <footer>
   <div class="footer-brand">
-    <strong>OXO Protocol</strong> — Sepolia Testnet · Not financial advice
+    <strong>OXO Protocol</strong> - Pre-Public Testnet · Not financial advice
   </div>
   <div class="footer-links">
     <a href="whitepaper.html">Whitepaper</a>
     <a href="docs.html">Docs</a>
-    <a href="index.html">App</a>
+    <a href="index.html#wl-email">Join Waitlist</a>
   </div>
 </footer>
 
@@ -601,9 +615,9 @@ import { ethers } from "https://cdn.jsdelivr.net/npm/ethers@6.11.1/dist/ethers.m
 
 // ── Config ──────────────────────────────────────────────────────────
 const OXOBTC_ADDRESS = "0xA6fB891D117ce6C03880168bADE140067ED44D78";
-const BRIDGE_ADDRESS = "0xF89105BD4e016Dcc88bca896d43a4aD3C64c6083";
+const BRIDGE_ADDRESS = "0xc54cDfF5a750b39d31bfB31dC5bbc7d4B6659091";
 const RPC_URL        = "https://rpc.sepolia.org";
-const BACKEND_URL    = "http://localhost:3001";
+const BACKEND_URL    = window.OXO_BACKEND_URL || "";
 const MEMPOOL_BASE   = "https://mempool.space/testnet/api";
 const REFRESH_SECS   = 60;
 
@@ -612,7 +626,7 @@ const OXOBTC_ABI = [
 ];
 const BRIDGE_ABI = [
   "event RedeemRequested(address indexed ethAddress, string btcAddress, uint256 amount, bytes32 indexed redeemHash, uint256 nonce, uint256 chainId)",
-  "function getRedeemInfo(bytes32 redeemHash) view returns (tuple(address user, string btcAddress, uint256 amount, uint8 state, uint256 requestedAt))"
+  "function getRedeemInfo(bytes32 redeemHash) view returns (tuple(address user, string btcAddress, uint256 amount, uint8 state, uint256 requestedAt, uint256 processingStartedAt, bytes32 btcTxHash))"
 ];
 
 // ── State ───────────────────────────────────────────────────────────
@@ -709,7 +723,7 @@ async function fetchPendingRedeems() {
     for (const ev of events) {
       try {
         const info = await bridgeContract.getRedeemInfo(ev.args.redeemHash);
-        if (info.state === 0n || info.state === 1n) { // Pending or Processing
+        if (info.state === 0n || info.state === 1n || info.state === 2n) { // Pending, Processing, or BtcSent
           results.push({
             redeemHash:  ev.args.redeemHash,
             btcAddress:  ev.args.btcAddress,
@@ -815,36 +829,67 @@ function renderCustodyAddr(addr) {
 
 function renderPendingTable(redeems) {
   const wrap = document.getElementById('pendingTableWrap');
+  wrap.replaceChildren();
+
   if (redeems.length === 0) {
-    wrap.innerHTML = '<div class="pending-empty">✓ No pending redemptions — queue is clear.</div>';
+    const empty = document.createElement('div');
+    empty.className = 'pending-empty';
+    empty.textContent = 'No pending redemptions - queue is clear.';
+    wrap.appendChild(empty);
     return;
   }
 
   const STATE_LABELS = {
-    0: '<span class="state-badge state-pending">⏳ Pending</span>',
-    1: '<span class="state-badge state-processing">⚡ Processing</span>',
+    0: ['Pending', 'state-pending'],
+    1: ['Processing', 'state-processing'],
+    2: ['BTC Sent', 'state-btcsent'],
   };
 
-  const rows = redeems.map(r => {
+  const table = document.createElement('table');
+  table.className = 'pending-table';
+
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  ['Hash', 'Amount', 'BTC Address', 'State', 'Age'].forEach(label => {
+    const th = document.createElement('th');
+    th.textContent = label;
+    headRow.appendChild(th);
+  });
+  thead.appendChild(headRow);
+
+  const tbody = document.createElement('tbody');
+  redeems.forEach(r => {
     const btc      = (r.amountSats / 1e8).toFixed(8);
     const age      = Math.floor((Date.now() / 1000 - r.requestedAt) / 60);
     const shortHash = r.redeemHash.slice(0, 10) + '...' + r.redeemHash.slice(-6);
     const addrShort = r.btcAddress.slice(0, 12) + '...' + r.btcAddress.slice(-6);
-    return `<tr>
-      <td>${shortHash}</td>
-      <td>${btc} BTC</td>
-      <td>${addrShort}</td>
-      <td>${STATE_LABELS[r.state] || r.state}</td>
-      <td>${age}m ago</td>
-    </tr>`;
-  }).join('');
 
-  wrap.innerHTML = `<table class="pending-table">
-    <thead><tr>
-      <th>Hash</th><th>Amount</th><th>BTC Address</th><th>State</th><th>Age</th>
-    </tr></thead>
-    <tbody>${rows}</tbody>
-  </table>`;
+    const tr = document.createElement('tr');
+    appendTextCell(tr, shortHash);
+    appendTextCell(tr, `${btc} BTC`);
+    appendTextCell(tr, addrShort);
+
+    const stateCell = document.createElement('td');
+    const [label, className] = STATE_LABELS[Number(r.state)] || [String(r.state), ''];
+    const badge = document.createElement('span');
+    badge.className = ['state-badge', className].filter(Boolean).join(' ');
+    badge.textContent = label;
+    stateCell.appendChild(badge);
+    tr.appendChild(stateCell);
+
+    appendTextCell(tr, `${age}m ago`);
+    tbody.appendChild(tr);
+  });
+
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+}
+
+function appendTextCell(row, text) {
+  const td = document.createElement('td');
+  td.textContent = text;
+  row.appendChild(td);
 }
 
 // ── Status Banner ─────────────────────────────────────────────────────
